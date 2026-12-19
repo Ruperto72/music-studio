@@ -5423,7 +5423,13 @@ async function main() {
           s.value = '${value}'; s.dispatchEvent(new Event('input', { bubbles: true }));
           document.getElementById('${id}').click();
         })()`);
-        await new Promise((r) => setTimeout(r, 500));
+        // The draft is written on a 400ms debounce, so a fixed sleep races it
+        // on a loaded machine and the read below sees the previous operation's
+        // notes. The meta's `at` is stamped by the same write as the draft and
+        // this click's own render() has already rescheduled the debounce, so a
+        // stamp from after the click guarantees a draft of this operation.
+        const at = Date.now();
+        await waitFor(`(JSON.parse(localStorage.getItem('music-studio-autosave-meta') || '{}').at || 0) >= ${at}`);
       };
 
       await openTiming();
@@ -5449,16 +5455,21 @@ async function main() {
         throw new Error(`quantize at 0% must move nothing: ${JSON.stringify(scattered)} -> ${JSON.stringify(atZero)}`);
       }
 
-      // Half strength halves the error rather than removing it.
-      const before = err(scattered);
+      // Half strength moves each note half the distance to its grid target —
+      // not all the way. Asserted per note with a MICRO-lattice tolerance,
+      // because quantizing re-lattices the result and a note sitting 1/6
+      // below a grid line can round onto it; a quantize that ignores its
+      // strength moves the full distance and fails this on every note.
       await run('timing-quantize', '0.5', 'timing-strength');
       const half = await starts();
-      const midErr = err(half);
-      if (midErr > before + 1e-9) {
-        throw new Error(`quantize at 50% should move notes toward the grid, error ${before} -> ${midErr}`);
+      if (half.length !== scattered.length) {
+        throw new Error(`quantize at 50% should not lose notes: ${JSON.stringify(scattered)} -> ${JSON.stringify(half)}`);
       }
-      if (before > 0.2 && !(midErr > 0)) {
-        throw new Error(`quantize at 50% should not land dead on the grid: ${JSON.stringify(half)}`);
+      for (let i = 0; i < half.length; i++) {
+        const want = (scattered[i] + Math.round(scattered[i])) / 2; // grid is 1
+        if (Math.abs(half[i] - want) > 1 / 6 + 1e-9) {
+          throw new Error(`quantize at 50% should move each note half way to the grid: ${JSON.stringify(scattered)} -> ${JSON.stringify(half)}`);
+        }
       }
 
       // Full strength puts every note on a grid line.
