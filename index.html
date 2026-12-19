@@ -4074,6 +4074,22 @@ fileMenu.addEventListener('click', (e) => {
 const HISTORY_LIMIT = 100;
 const undoStack = [];
 const redoStack = [];
+// A snapshot is the whole song as one JSON string, so the count limit alone
+// lets a long, dense song pin tens of megabytes: the largest bundled example
+// serialises to ~260k characters, and a hundred of those is ~26M characters
+// per stack (measured on the bundled songs; ASCII JSON holds one byte per
+// character in V8, two for non-ASCII). Cap each stack by total characters as
+// well, oldest first, so a big song keeps a bounded — still useful — history
+// while a typical song keeps all 100 steps. One snapshot is always kept, so
+// the last edit can always be undone even when it alone exceeds the budget.
+// window.__historyBytesLimit exists so verify.js can exercise the cap without
+// generating a multi-megabyte song (the same hook pattern as __rowAudit).
+const HISTORY_BYTES_LIMIT = 8 * 1024 * 1024;
+const historyBytes = (stack) => stack.reduce((n, s) => n + s.length, 0);
+function trimHistory(stack) {
+  const budget = window.__historyBytesLimit || HISTORY_BYTES_LIMIT;
+  while (stack.length > 1 && (stack.length > HISTORY_LIMIT || historyBytes(stack) > budget)) stack.shift();
+}
 let historyTimer = null;
 // The sparse maps come from SPARSE_TRACK_MAPS rather than being listed again:
 // a per-track setting missing from an undo snapshot silently survives an undo,
@@ -4100,7 +4116,7 @@ function commitHistory() {
   const s = snapshotSong();
   if (s === lastCommitted) return;
   undoStack.push(lastCommitted);
-  if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
+  trimHistory(undoStack);
   redoStack.length = 0;
   lastCommitted = s;
   updateHistoryButtons();
@@ -4144,6 +4160,7 @@ function undo() {
   commitHistory();
   if (undoStack.length === 0) return;
   redoStack.push(lastCommitted);
+  trimHistory(redoStack);
   lastCommitted = undoStack.pop();
   restoreSnapshot(lastCommitted);
   updateHistoryButtons();
@@ -4152,6 +4169,7 @@ function redo() {
   commitHistory();
   if (redoStack.length === 0) return;
   undoStack.push(lastCommitted);
+  trimHistory(undoStack);
   lastCommitted = redoStack.pop();
   restoreSnapshot(lastCommitted);
   updateHistoryButtons();

@@ -10594,6 +10594,43 @@ async function main() {
         });
     });
 
+    step('History: a byte budget caps large-song snapshots but always keeps the last edit', async () => {
+      // A snapshot is the whole song as one JSON string, so the hundred-step
+      // count limit alone lets a dense song pin tens of megabytes. The cap is
+      // exercised with a budget smaller than one snapshot instead of by
+      // generating a multi-megabyte song: every commit then leaves exactly one
+      // snapshot on the stack, so undo reaches back one edit and no further.
+      // Without the cap the same undos would walk back to the empty song.
+      await fresh();
+      await cdp.evaluate(`window.__historyBytesLimit = 100`);
+      await cdp.evaluate(`document.querySelector('[data-tool="pen"]').click()`);
+      const waitNotes = async (n) => {
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          if (await notesIn('Lead') === n) return;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        throw new Error(`timed out waiting for ${n} notes in Lead, have ${await notesIn('Lead')}`);
+      };
+      for (const [i, x] of [60, 120, 180].entries()) {
+        await penAt('Lead', x, 40);
+        await waitNotes(i + 1);
+        await new Promise((r) => setTimeout(r, 700)); // commitHistory is debounced 400ms
+      }
+      if (await notesIn('Lead') !== 3) throw new Error('the three placements should have landed');
+      const undo = async () => {
+        await cdp.evaluate(`document.querySelector('#undo-btn').click()`);
+        await new Promise((r) => setTimeout(r, 300));
+      };
+      await undo();
+      if (await notesIn('Lead') !== 2) throw new Error(`the first undo should remove one note, have ${await notesIn('Lead')}`);
+      // The budget kept a single snapshot, so further undos have nowhere to go.
+      await undo();
+      await undo();
+      const left = await notesIn('Lead');
+      if (left !== 2) throw new Error(`the byte cap should have trimmed the older snapshots — undo walked back to ${left} notes instead of stopping at 2`);
+    });
+
     step('Master FX: a song that carries no master bus loads with a neutral one', async () => {
       await fresh();
       await cdp.evaluate(`document.querySelector('.th-master-fx-chip[data-key="sidechain"] .th-fx-chip-body').click()`);
