@@ -19,6 +19,61 @@ Ordningen är den `TODO.md` hade, inte kronologisk.
 
 ---
 
+## CI, lagringsnycklar och ångra-minne (2026-12-19, PR #183–#185)
+
+- [x] **`verify.js` körs i CI.** `.github/workflows/verify.yml` kör hela
+  sviten på push till `main`, på varje PR och manuellt (`workflow_dispatch`),
+  på `ubuntu-latest` med förinstallerad Chrome och Node 22. `CHROME_PATH`
+  tas från PATH så att `cdp.js` upptäckt fungerar oförändrad. Ungefär sex
+  minuter i CI mot tjugo lokalt. 30 minuters timeout, och `concurrency` med
+  `cancel-in-progress` per gren/PR — vilket också betyder att två snabba
+  pushar till `main` bara verifierar den sista. Det här är *inte* samma sak
+  som den borttagna utrullnings-workflowen: Pages serverar fortfarande från
+  grenen, CI:n publicerar ingenting.
+
+- [x] **De sista `frogger-*`-nycklarna bytte namn till `music-studio-*`.**
+  `frogger-music-editor-autosave`, `frogger-music-editor-snap` och
+  `frogger-master-collapsed` var rester från Frog vs Toad. En migrering vid
+  start kopierar varje gammal nyckel till sitt nya namn om det nya saknas och
+  tar sedan bort den gamla; finns båda vinner den nya (den gamla kan bara vara
+  en inaktuell kopia). Den körs före varje läsning, även återställningsblocket,
+  så ett utkast under det gamla namnet återställs som vilket annat som helst.
+  En misslyckad kopia lämnar den gamla nyckeln kvar. `frogger-*`-namnen finns
+  nu bara i migreringstabellen och i `verify.js`:s migreringssteg.
+
+- [x] **En full lagring syns.** Ett misslyckat utkast- eller
+  återställningsskrivande försvann i en `catch`. `warnStorageFull()` varnar
+  nu en gång per session via spara-toasten — samma ärlighet som My songs och
+  presets redan har med `alert()`, men utan att tjata vid varje debouncad
+  skrivning. Toasten skjuts upp med `setTimeout`, eftersom ett fel under
+  uppstart inträffar ovanför `saveToastTimer` i modulen och annars skulle
+  träffa dess TDZ.
+
+- [x] **Ångra-historiken har ett tak i storlek, inte bara antal.** En
+  snapshot är hela låten som en JSON-sträng. Uppmätt: `neon-drive.json` blir
+  ~261k tecken, så 100 snapshots är ~26M tecken *per stack*; en typisk låt är
+  ~37k. `HISTORY_BYTES_LIMIT` (8 Mi tecken — namnet säger bytes men räknar
+  tecken; i V8 är ASCII-strängar en byte per tecken) hålls av `trimHistory()`
+  vid varje push, äldst först. En snapshot behålls alltid, så sista ändringen
+  går att ångra även om den ensam spräcker budgeten. Avvägningen: den största
+  exempellåten får ungefär 30 steg i stället för 100.
+  `window.__historyBytesLimit` är en testkrok i samma mönster som
+  `__rowAudit`, så att `verify.js` kan pröva taket utan en låt på flera MB.
+
+- [x] **Timing-steget i `verify.js` racade.** Det läste notpositioner ur det
+  debouncade autosave-utkastet efter fasta 500 ms — en kapplöpning på en
+  belastad runner. Det väntar nu på en `at`-stämpel i
+  `music-studio-autosave-meta` från efter klicket (samma skrivning stämplar
+  utkastet). 50 %-kontrollen är dessutom per not med en tolerans på en
+  MICRO: quantize lattar om till MICRO, så en not 1/6 under en gridlinje kan
+  vid halv styrka avrundas exakt *på* den, och den gamla
+  summakontrollen kunde därför fallera deterministiskt.
+  **Regel för nya steg:** vänta på metastämpeln, inte på en fast sleep — den
+  racar 400 ms-debouncen. Testkrokarna nollställs av varje `fresh()`, så
+  sätt dem per steg.
+
+---
+
 ## Från kodgranskningen av hela kodbasen (2026-10-27)
 
 - [x] **En not som flyttades in i nästa klipp hamnade i båda, eller i inget

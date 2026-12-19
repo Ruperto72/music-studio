@@ -7,6 +7,19 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 reasoning, measurements and dead ends behind each change are in
 [`DONE.md`](DONE.md).
 
+## [1.6.8] – 2026-12-19
+
+### Changed
+- Very long, dense songs keep a shorter undo history (around 30 steps for
+  the largest example song) instead of holding a hundred full copies in
+  memory. Typical songs still keep all 100 steps.
+
+### Fixed
+- When the browser's storage is full, the app now tells you once that the
+  background draft could not be saved, instead of failing silently.
+- An unsaved draft, the Slip setting and a collapsed master bar written by
+  an older version are carried over after the update rather than lost.
+
 ## [1.6.7] – 2026-10-27
 
 ### Fixed
@@ -306,6 +319,7 @@ back to 2026-07-19, is unversioned; `DONE.md` is the record of it.
 - Example songs "Canone", "Dodici" and "Sinfonia Quarta", Bach for three SID
   voices.
 
+[1.6.8]: https://github.com/Ruperto72/music-studio/compare/v1.6.7...v1.6.8
 [1.6.7]: https://github.com/Ruperto72/music-studio/compare/v1.6.6...v1.6.7
 [1.6.6]: https://github.com/Ruperto72/music-studio/compare/v1.6.5...v1.6.6
 [1.6.5]: https://github.com/Ruperto72/music-studio/compare/v1.6.4...v1.6.5
