@@ -932,7 +932,7 @@ async function main() {
       // Round-trip through the song payload the same way a save/load would.
       await new Promise((r) => setTimeout(r, 500)); // autosave is debounced
       const stored = await cdp.evaluate(`(() => {
-        const key = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const key = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!key) return null;
         const eq = (JSON.parse(localStorage.getItem(key)) || {}).eq || {};
         return eq[Object.keys(eq)[0]] || null;
@@ -1120,12 +1120,12 @@ async function main() {
       // one on silently cleared another you could not see. They are one
       // choice now, and each one the others replace is visibly unchosen.
       const lead = () => cdp.evaluate(`(() => {
-        const d = JSON.parse(localStorage.getItem('frogger-music-editor-autosave'));
+        const d = JSON.parse(localStorage.getItem('music-studio-autosave'));
         const n = d && window.__savedNotes(d, 'lead')[0];
         return n ? { bend: n.bend || null, arp: n.arp && n.arp.length ? n.arp.join(',') : null, porta: !!n.porta, freq: n.freq } : null;
       })()`);
       const waitLead = (cond) => waitFor(`(() => {
-        const d = JSON.parse(localStorage.getItem('frogger-music-editor-autosave'));
+        const d = JSON.parse(localStorage.getItem('music-studio-autosave'));
         const n = d && window.__savedNotes(d, 'lead')[0];
         if (!n) return false;
         const bend = n.bend || null, arp = n.arp && n.arp.length ? n.arp.join(',') : null, porta = !!n.porta;
@@ -1192,7 +1192,7 @@ async function main() {
       await expectMovement('None* Bend Arpeggio Glide', 'after setting Bend to 0');
       // A note carrying more than one (a file written by hand, or before they
       // excluded each other) shows the one playback uses: glide, then arpeggio.
-      const draft = await cdp.evaluate(`JSON.parse(localStorage.getItem('frogger-music-editor-autosave'))`);
+      const draft = await cdp.evaluate(`JSON.parse(localStorage.getItem('music-studio-autosave'))`);
       const clips = draft.tracks.lead;
       const note = Array.isArray(clips[0] && clips[0].notes) ? clips[0].notes[0] : clips[0];
       Object.assign(note, { arp: [4, 7], porta: true, bend: null });
@@ -1847,7 +1847,7 @@ async function main() {
       // check above would still pass, so assert they are not wired together.
       await fresh();
       const songVersion = await cdp.evaluate(
-        `(JSON.parse(localStorage.getItem('frogger-music-editor-autosave')) || {}).version`);
+        `(JSON.parse(localStorage.getItem('music-studio-autosave')) || {}).version`);
       if (String(songVersion) === declared[1]) {
         throw new Error(`the song format version and the app version must stay separate, both are ${songVersion}`);
       }
@@ -2400,7 +2400,7 @@ async function main() {
     // is a faithful read-out of everything a save would write — which is what
     // both steps below need, and is also why autosave building its own copy of
     // that field list was worth removing.
-    const draft = () => cdp.evaluate(`JSON.parse(localStorage.getItem('frogger-music-editor-autosave'))`);
+    const draft = () => cdp.evaluate(`JSON.parse(localStorage.getItem('music-studio-autosave'))`);
     const loadExample = async (name) => {
       await cdp.evaluate(`(() => {
         document.querySelector('#file-menu-toggle').click();
@@ -2552,6 +2552,58 @@ async function main() {
       if (left) throw new Error(`a discarded edit should not come back as Unsaved: ${left.slice(0, 120)}…`);
     });
 
+    step('Storage: pre-rename frogger-* keys migrate to music-studio-* without losing them', async () => {
+      // The autosave, snap and master-bar keys predate the music-studio-*
+      // rename and still carried the Frog vs Toad prefix. A browser updating
+      // to this build must keep its draft and view preferences: each old key
+      // is copied across when the new name is absent and then removed, and
+      // the new name wins when both exist. Migration runs at boot, so each
+      // scenario needs its own navigation.
+      await fresh();
+      // Simulate the pre-rename browser: old keys present, new ones absent.
+      await cdp.evaluate(`(() => {
+        localStorage.removeItem('music-studio-autosave');
+        localStorage.removeItem('music-studio-snap');
+        localStorage.removeItem('music-studio-master-collapsed');
+        localStorage.setItem('frogger-music-editor-autosave', '{}');
+        localStorage.setItem('frogger-music-editor-snap', 'off');
+        localStorage.setItem('frogger-master-collapsed', '1');
+      })()`);
+      await goto(APP_URL);
+      await waitFor(`document.querySelectorAll('.track').length >= 5`);
+      const migrated = await cdp.evaluate(`(() => ({
+        oldGone: ['frogger-music-editor-autosave', 'frogger-music-editor-snap', 'frogger-master-collapsed']
+          .every(k => localStorage.getItem(k) === null),
+        snap: localStorage.getItem('music-studio-snap'),
+        master: localStorage.getItem('music-studio-master-collapsed'),
+        autosave: localStorage.getItem('music-studio-autosave') !== null,
+        grid: document.getElementById('grid-select').value,
+        masterExpanded: document.getElementById('master-collapse').getAttribute('aria-expanded'),
+      }))()`);
+      if (!migrated.oldGone) throw new Error(`the old keys should be removed once migrated: ${JSON.stringify(migrated)}`);
+      if (migrated.snap !== 'off' || migrated.grid !== 'free') {
+        throw new Error(`the migrated snap preference should reach the editor: ${JSON.stringify(migrated)}`);
+      }
+      if (migrated.master !== '1' || migrated.masterExpanded !== 'false') {
+        throw new Error(`the migrated master-bar preference should reach the editor: ${JSON.stringify(migrated)}`);
+      }
+      if (!migrated.autosave) throw new Error(`the draft should live under the new key after migrating: ${JSON.stringify(migrated)}`);
+      // When both names exist, the new one wins and the stale old one goes.
+      await cdp.evaluate(`(() => {
+        localStorage.setItem('music-studio-snap', 'on');
+        localStorage.setItem('frogger-music-editor-snap', 'off');
+      })()`);
+      await goto(APP_URL);
+      await waitFor(`document.querySelectorAll('.track').length >= 5`);
+      const both = await cdp.evaluate(`(() => ({
+        snap: localStorage.getItem('music-studio-snap'),
+        oldGone: localStorage.getItem('frogger-music-editor-snap') === null,
+      }))()`);
+      if (both.snap !== 'on' || !both.oldGone) {
+        throw new Error(`the new key should win over a stale old one: ${JSON.stringify(both)}`);
+      }
+    });
+
     step('Chords dialog: the key can be set inside it', async () => {
       // The starter layout is Chromatic, where every progression is disabled,
       // and the key used to be set only in the bottom bar — behind this modal.
@@ -2659,7 +2711,7 @@ async function main() {
       })()`);
       // Until the debounced autosave has the value, not a fixed 700ms: late in
       // a full run the write came after it. The assertion below names the gap.
-      await waitFor(`((JSON.parse(localStorage.getItem('frogger-music-editor-autosave')) || {}).duty || {}).lead === 0.25`).catch(() => {});
+      await waitFor(`((JSON.parse(localStorage.getItem('music-studio-autosave')) || {}).duty || {}).lead === 0.25`).catch(() => {});
       const saved = await draft();
       // Two entries now, and both matter: `lead` is the one just set by hand,
       // `harmony` is STARTER_TRACKS' own 25% — so this also proves the starter
@@ -2721,7 +2773,7 @@ async function main() {
       // Autosave is debounced: wait for it to carry the shape rather than a
       // fixed 700ms, which late in a full run came before the write.
       await waitFor(`(() => {
-        const d = JSON.parse(localStorage.getItem('frogger-music-editor-autosave')) || {};
+        const d = JSON.parse(localStorage.getItem('music-studio-autosave')) || {};
         const t = (d.trackList || []).find(t => t.name === 'Lead');
         return !!t && ((d.harmonics || {})[t.id] || {}).phases?.[1] === 180;
       })()`).catch(() => {});
@@ -4094,7 +4146,7 @@ async function main() {
       await addFxEffect('Delay');
       await drawAutomationPoint('delay');
       const curveSaved = `(() => {
-        const d = JSON.parse(localStorage.getItem('frogger-music-editor-autosave') || '{}');
+        const d = JSON.parse(localStorage.getItem('music-studio-autosave') || '{}');
         const id = (d.trackList || [])[0] && d.trackList[0].id;
         return !!((((d.automation || {})[id]) || {}).delay || []).length;
       })()`;
@@ -4376,7 +4428,7 @@ async function main() {
       const amp1 = () => `[...document.querySelectorAll('.harmonics-group .adsr-field')]
         .find(f => f.querySelector('.adsr-label').textContent === 'H1 Amp').querySelector('input[type=range]')`;
       const savedAmps = () => cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return null;
         const d = JSON.parse(localStorage.getItem(k));
         const id = (d.trackList.find(t => t.name === 'Lead') || {}).id;
@@ -4390,7 +4442,7 @@ async function main() {
       // Saw quick-start fills all 8 amplitudes with a 1/n falloff.
       await cdp.evaluate(`[...document.querySelectorAll('.harmonics-quickstart button')].find(b => b.textContent === 'Saw').click()`);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const id = (d.trackList.find(t => t.name === 'Lead') || {}).id;
@@ -4401,7 +4453,7 @@ async function main() {
       // A direct slider drag reaches the file too.
       await cdp.evaluate(`(() => { const s = ${amp1()}; s.value = 0.4; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const id = (d.trackList.find(t => t.name === 'Lead') || {}).id;
@@ -4424,7 +4476,7 @@ async function main() {
       await waitFor(`!!document.querySelector('.harmonics-group')`);
       await cdp.evaluate(`[...document.querySelectorAll('.harmonics-quickstart button')].find(b => b.textContent === 'Square').click()`);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const id = (d.trackList.find(t => t.name === 'Lead') || {}).id;
@@ -4465,7 +4517,7 @@ async function main() {
       // in what was already written.
       await cdp.evaluate(`[...document.querySelectorAll('.harmonics-quickstart button')].find(b => b.textContent === 'Triangle').click()`);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const id = (d.trackList.find(t => t.name === 'Lead') || {}).id;
@@ -4493,14 +4545,14 @@ async function main() {
       })()`);
       await waitFor(`document.getElementById('preset-dialog').open === false`);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const id = (d.trackList.find(t => t.name === 'Lead') || {}).id;
         return d.waveform[id] === 'harmonics';
       })()`);
       const reapplied = await cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const id = (d.trackList.find(t => t.name === 'Lead') || {}).id;
         return (d.harmonics || {})[id];
@@ -5187,7 +5239,7 @@ async function main() {
       })()`);
       await new Promise((r) => setTimeout(r, 600));
       const saved = await cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return null;
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind !== 'rhythm').id;
@@ -5258,7 +5310,7 @@ async function main() {
       })()`);
       await new Promise((r) => setTimeout(r, 600));
       const wrote = await cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind !== 'rhythm').id;
         return window.__savedNotes(d, id).filter(n => n.pan != null).length;
@@ -5320,12 +5372,12 @@ async function main() {
       }
       // Editor state, not song content: it must not ride along in the file.
       const inSong = await cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         return 'snap' in d || 'snapOn' in d;
       })()`);
       if (inSong) throw new Error('the snap setting belongs to the browser, not to the song');
-      await cdp.evaluate(`localStorage.removeItem('frogger-music-editor-snap')`);
+      await cdp.evaluate(`localStorage.removeItem('music-studio-snap')`);
       await goto(APP_URL);
     });
 
@@ -5352,7 +5404,7 @@ async function main() {
       await cdp.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
 
       const starts = async () => cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind !== 'rhythm').id;
         return window.__savedNotes(d, id).map(n => n.start).sort((a, b) => a - b);
@@ -5438,7 +5490,7 @@ async function main() {
       }
       await new Promise((r) => setTimeout(r, 700));
       const sameRow = `(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind !== 'rhythm').id;
         const notes = window.__savedNotes(d, id).filter(n => n.start >= 19 && n.start < 22);
@@ -5690,7 +5742,7 @@ async function main() {
       // after the last message and finding yesterday's copy.
       const savedItems = async (expected) => {
         const id = await armed();
-        const read = `window.__savedNotes(JSON.parse(localStorage.getItem('frogger-music-editor-autosave')) || {}, ${JSON.stringify(id)})`;
+        const read = `window.__savedNotes(JSON.parse(localStorage.getItem('music-studio-autosave')) || {}, ${JSON.stringify(id)})`;
         await waitFor(`(${read}).length === ${expected}`);
         return cdp.evaluate(read);
       };
@@ -5902,7 +5954,7 @@ async function main() {
       // lookup started reading the wrong object as soon as another step saved
       // a song.
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind === 'rhythm').id;
@@ -5914,7 +5966,7 @@ async function main() {
       // reset passed.
       await cdp.evaluate(`(() => { const s = document.querySelector('.inspector input[type=range]'); s.value = 1; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
       const savedHit = `(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         return window.__savedNotes(d, d.trackList.find(t => t.kind === 'rhythm').id)[0];
       })()`;
@@ -6214,7 +6266,7 @@ async function main() {
       // after the 350ms this step already waits sees the *previous* draft and
       // fails on a kit map that is about to be written correctly.
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         try {
           const kit = JSON.parse(localStorage.getItem(k)).kit;
@@ -6820,7 +6872,7 @@ async function main() {
       if (jump < -0.5 || jump > 1) throw new Error(`changing the tempo mid-playback moved the playhead by ${jump.toFixed(2)} columns`);
       // It is a song value like any other: it reaches the autosaved song.
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         return k && JSON.parse(localStorage.getItem(k)).tempo === 60;
       })()`);
     });
@@ -6837,13 +6889,13 @@ async function main() {
         [...row.querySelectorAll('button')].find(b => b.textContent === 'Insert').click();
       })()`);
       const saved = () => cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return null;
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind === 'rhythm').id;
         return window.__savedNotes(d, id);
       })()`);
-      await waitFor(`(() => { const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined); return !!k; })()`);
+      await waitFor(`(() => { const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined); return !!k; })()`);
       await new Promise(r => setTimeout(r, 600));
       const rock = await saved();
       const rockKicks = rock.filter(h => h.type === 'kick').map(h => h.start);
@@ -6930,7 +6982,7 @@ async function main() {
       return { cols: d.cols, tracks, markers: (d.markers || []).map(m => m.col + '|' + m.name).sort(), curves };
     }`;
     const savedRaw = () => cdp.evaluate(`(() => {
-      const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+      const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
       return k ? (${SONG_RAW})(JSON.parse(localStorage.getItem(k))) : null;
     })()`);
     const fileRaw = (file) => cdp.evaluate(`fetch('songs/${file}').then(r => r.json()).then(d => (${SONG_RAW})(d))`);
@@ -6997,7 +7049,7 @@ async function main() {
       await waitFor(`document.getElementById('arrange-dialog').open`);
     };
     const waitSavedCols = (cols) => waitFor(`(() => {
-      const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+      const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
       return k && JSON.parse(localStorage.getItem(k)).cols === ${cols};
     })()`);
     const arrangeBars = (bar, count, which) => cdp.evaluate(`(() => {
@@ -7039,7 +7091,7 @@ async function main() {
       // behind at 16 shows the very notes the first one should have. The
       // windows themselves have to be where the bar moved them.
       const windows = await cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const split = Object.values(d.tracks).find(p => p.length > 1);
         return split ? split.map(c => [c.start, c.len]) : null;
@@ -7141,7 +7193,7 @@ async function main() {
       await cdp.evaluate(`document.getElementById('arrange-move').click()`);
     };
     const waitSavedMarker = (m) => waitFor(`(() => {
-      const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+      const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
       return k && JSON.parse(localStorage.getItem(k)).markers.some(x => x.col + '|' + x.name === ${JSON.stringify(m)});
     })()`);
     // Section [a, b) moved to start at `to`: the map for where the file's
@@ -7225,7 +7277,7 @@ async function main() {
           input.dispatchEvent(new Event('change', { bubbles: true }));
         })()`);
         await waitFor(`(() => {
-          const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+          const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
           return k && JSON.parse(localStorage.getItem(k)).songName === ${JSON.stringify(d.songName)};
         })()`);
         return cdp.evaluate(`(${SONG_RAW})(${JSON.stringify(d)})`);
@@ -7322,7 +7374,7 @@ async function main() {
       })()`);
       await waitFor(`${R}.querySelectorAll('.lane .hit').length === 14`);
       const rhythm = () => cdp.evaluate(`(() => {
-        const d = JSON.parse(localStorage.getItem('frogger-music-editor-autosave'));
+        const d = JSON.parse(localStorage.getItem('music-studio-autosave'));
         return JSON.stringify(d.tracks.rhythm.map(c => [c.start, c.len, c.notes.map(n => n.start)]));
       })()`);
       await new Promise((r) => setTimeout(r, 600));
@@ -7334,7 +7386,7 @@ async function main() {
         const t = document.getElementById('arrange-move-to'); t.selectedIndex = ${last ? 't.options.length - 1' : 0}; t.dispatchEvent(new Event('change', { bubbles: true }));
         document.getElementById('arrange-move').click();
       })()`);
-      const savedMarkers = (cols) => waitFor(`JSON.stringify(JSON.parse(localStorage.getItem('frogger-music-editor-autosave')).markers.map(m => m.col).sort((a, b) => a - b)) === ${JSON.stringify(JSON.stringify(cols))}`);
+      const savedMarkers = (cols) => waitFor(`JSON.stringify(JSON.parse(localStorage.getItem('music-studio-autosave')).markers.map(m => m.col).sort((a, b) => a - b)) === ${JSON.stringify(JSON.stringify(cols))}`);
 
       // 1. Bar 1 to the end of the song (8 bars, so it lands at 56).
       await openArrange();
@@ -7377,7 +7429,7 @@ async function main() {
       // Three findings from reviewing the clip-structure change, each walked
       // through by hand before it was fixed.
       const R = `document.querySelector('.track[data-kind="rhythm"]')`;
-      const KEY = 'frogger-music-editor-autosave';
+      const KEY = 'music-studio-autosave';
       const setup = async (kicks, markers) => {
         await fresh();
         await cdp.evaluate(`document.querySelector('[data-tool="pen"]').click()`);
@@ -7518,7 +7570,7 @@ async function main() {
       // a window per note.
       await new Promise(r => setTimeout(r, 600));
       const lead = await cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         return JSON.parse(localStorage.getItem(k)).tracks.lead.map(c => [c.start, c.len]);
       })()`);
       if (lead.length !== 3) throw new Error(`the Lead should have its two clips plus one for the copy, got ${JSON.stringify(lead)}`);
@@ -7536,7 +7588,7 @@ async function main() {
       await insertRow('follow-list', 'Arp up');
       await waitFor(`${pitchRowByName('Lead')}.querySelectorAll('.lane .note').length > 0`);
       const leadByStart = () => cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return null;
         const d = JSON.parse(localStorage.getItem(k));
         const out = {};
@@ -7592,7 +7644,7 @@ async function main() {
       })()`);
       await new Promise(r => setTimeout(r, 600));
       const hits = () => cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind === 'rhythm').id;
         return window.__savedNotes(d, id).map(h => h.start + '|' + h.type).sort();
@@ -8551,7 +8603,7 @@ async function main() {
       // autosave() is debounced, so wait for the draft to carry the split
       // rather than reading it the instant the DOM shows two blocks.
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const t = d && d.trackList && d.trackList.find(t => t.kind === 'rhythm');
@@ -8562,7 +8614,7 @@ async function main() {
       // must be unchanged (all six hits, same columns), while each clip must
       // still be holding all six in its own content.
       const shape = await cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind === 'rhythm').id;
         const clips = d.tracks[id];
@@ -8636,7 +8688,7 @@ async function main() {
       })()`);
       await waitFor(`document.querySelectorAll('.track[data-kind="rhythm"] .lane .hit').length === 5`);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const t = d && d.trackList && d.trackList.find(t => t.kind === 'rhythm');
@@ -8644,7 +8696,7 @@ async function main() {
       })()`);
 
       const after = await cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind === 'rhythm').id;
         return JSON.stringify({
@@ -8745,14 +8797,14 @@ async function main() {
       // The material must still be in the file — that is the difference
       // between hiding and deleting, and it is invisible from the DOM.
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const t = d && d.trackList && d.trackList.find(t => t.kind === 'rhythm');
         return !!t && (d.tracks[t.id] || []).length === 2 && d.tracks[t.id][0].len === 1;
       })()`);
       const kept = await cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind === 'rhythm').id;
         return JSON.stringify({
@@ -8782,14 +8834,14 @@ async function main() {
       // version of this step left the rule uncovered without looking like it.
       await dragEnd(10, 13);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const t = d && d.trackList && d.trackList.find(t => t.kind === 'rhythm');
         return !!t && d.tracks[t.id].length === 2;
       })()`);
       const clamped = await cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind === 'rhythm').id;
         return JSON.stringify(d.tracks[id].map(c => ({ start: c.start, len: c.len })));
@@ -8859,7 +8911,7 @@ async function main() {
         `JSON.stringify([...document.querySelectorAll('.track[data-kind="rhythm"] .lane .hit')]
            .map(h => parseFloat(h.style.left) / 16).sort((a, b) => a - b))`);
       const savedClips = () => cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind === 'rhythm').id;
         return JSON.stringify(d.tracks[id].map(c => ({
@@ -8869,7 +8921,7 @@ async function main() {
       // Move the right clip four columns later.
       await dragGrip(1, 4, 21);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const t = d && d.trackList && d.trackList.find(t => t.kind === 'rhythm');
@@ -8908,7 +8960,7 @@ async function main() {
       // returned instantly and the assertion ran against a stale song in both
       // the real and the broken build. It passed either way, proving nothing.
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const t = d && d.trackList && d.trackList.find(t => t.kind === 'rhythm');
@@ -8926,7 +8978,7 @@ async function main() {
       // itself: waiting for the right answer turns a real failure into a bare
       // timeout message that names no symptom.
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const t = d && d.trackList && d.trackList.find(t => t.kind === 'rhythm');
@@ -8972,7 +9024,7 @@ async function main() {
         `JSON.stringify([...document.querySelectorAll('.track[data-kind="rhythm"] .lane .hit')]
            .map(h => parseFloat(h.style.left) / 16).sort((a, b) => a - b))`);
       const savedClips = () => cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind === 'rhythm').id;
         return JSON.stringify(d.tracks[id].map(c => ({
@@ -8988,17 +9040,17 @@ async function main() {
       // timeout naming no symptom.
       const settledChange = async (prev) => {
         await waitFor(`(() => {
-          const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+          const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
           if (!k) return false;
           return localStorage.getItem(k) !== ${JSON.stringify(prev)};
         })()`);
       };
       const rawDraft = () => cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         return k ? localStorage.getItem(k) : '';
       })()`);
       const settled = (n) => waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const t = d && d.trackList && d.trackList.find(t => t.kind === 'rhythm');
@@ -9011,7 +9063,7 @@ async function main() {
       // from an empty song and the round-trip comparison below would be
       // between two different things.
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const t = d && d.trackList && d.trackList.find(t => t.kind === 'rhythm');
@@ -9115,7 +9167,7 @@ async function main() {
         }
       })()`);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const t = d && d.trackList && d.trackList.find(t => t.name === 'Bass');
@@ -9131,14 +9183,14 @@ async function main() {
       const key = (code, type) => cdp.evaluate(
         `window.dispatchEvent(new KeyboardEvent(${JSON.stringify(type)}, { code: ${JSON.stringify(code)}, bubbles: true }))`);
       const bassClips = () => cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const id = (d.trackList.find(t => t.name === 'Bass') || {}).id;
         return JSON.stringify((d.tracks[id] || []).map(c => ({
           start: c.start, len: c.len, source: c.source, held: c.notes.length })));
       })()`);
       const rawDraft = () => cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         return k ? localStorage.getItem(k) : '';
       })()`);
       const recordPass = async (play, atCol = null) => {
@@ -9185,7 +9237,7 @@ async function main() {
       const draftBeforeTake = await rawDraft();
       await recordPass(true);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         return localStorage.getItem(k) !== ${JSON.stringify(draftBeforeTake)};
       })()`);
@@ -9232,7 +9284,7 @@ async function main() {
       const draftBeforeSecond = await rawDraft();
       await recordPass(true);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         return localStorage.getItem(k) !== ${JSON.stringify(draftBeforeSecond)};
       })()`);
@@ -9263,7 +9315,7 @@ async function main() {
       const midSources = new Set(afterSecond.map(c => c.source));
       await recordPass(true, 12);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         return localStorage.getItem(k) !== ${JSON.stringify(draftBeforeThird)};
       })()`);
@@ -9719,13 +9771,13 @@ async function main() {
       // that and passed against the unreconciled build. The real symptom is
       // that arrow keys go on nudging the item nobody can see.
       const saved = () => cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         const d = JSON.parse(localStorage.getItem(k));
         const id = d.trackList.find(t => t.kind === 'rhythm').id;
         return JSON.stringify(d.tracks[id].map(c => c.notes.map(n => n.start).sort((a, b) => a - b)));
       })()`);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const t = d && d.trackList && d.trackList.find(t => t.kind === 'rhythm');
@@ -9810,7 +9862,7 @@ async function main() {
         [...head.querySelectorAll('.th-tool-btn')].find(b => /Env/.test(b.textContent)).click();
       })()`);
       const saved = () => cdp.evaluate(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return '{}';
         const d = JSON.parse(localStorage.getItem(k));
         const id = (d.trackList.find(t => t.name === 'Lead') || {}).id;
@@ -9836,7 +9888,7 @@ async function main() {
       await cdp.evaluate(`(() => { const s = ${slider('Speed')}; s.value = 50;
         s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const id = (d.trackList.find(t => t.name === 'Lead') || {}).id;
@@ -9847,7 +9899,7 @@ async function main() {
       await cdp.evaluate(`(() => { const s = ${slider('Speed')}; s.value = 33;
         s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const id = (d.trackList.find(t => t.name === 'Lead') || {}).id;
@@ -9884,7 +9936,7 @@ async function main() {
       await cdp.evaluate(`(() => { const s = ${slider('Sweep')}; s.value = 6;
         s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const id = (d.trackList.find(t => t.name === 'Lead') || {}).id;
@@ -9935,7 +9987,7 @@ async function main() {
       await openPalette('arp');
       await cdp.evaluate(`document.querySelector('.preset-grid button[data-arp]').click()`);
       await waitFor(`(() => {
-        const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+        const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
         if (!k) return false;
         const d = JSON.parse(localStorage.getItem(k));
         const id = (d.trackList.find(t => t.name === 'Lead') || {}).id;
@@ -10232,7 +10284,7 @@ async function main() {
     // The Lead track's row in the autosave, as an expression `body` can read
     // `d` (the saved song) and `id` (the track) out of.
     const leadRow = (body) => `(() => {
-      const k = (localStorage.getItem('frogger-music-editor-autosave') !== null ? 'frogger-music-editor-autosave' : undefined);
+      const k = (localStorage.getItem('music-studio-autosave') !== null ? 'music-studio-autosave' : undefined);
       if (!k) return false;
       const d = JSON.parse(localStorage.getItem(k));
       const id = (d.trackList.find(t => t.name === 'Lead') || {}).id;
@@ -10664,7 +10716,7 @@ async function main() {
       await penAt('Lead', 60, 40);
       await new Promise((r) => setTimeout(r, 700));
       await cdp.evaluate(`(() => {
-        const d = JSON.parse(localStorage.getItem('frogger-music-editor-autosave'));
+        const d = JSON.parse(localStorage.getItem('music-studio-autosave'));
         d.cols = 192;
         d.automation = { lead: { gain: [{ col: 0, value: 0 }, { col: 128, value: 1 }] } };
         d.songName = 'AutoRamp';
@@ -10775,7 +10827,7 @@ async function main() {
       await new Promise((r) => setTimeout(r, 700));
       const d = await draft();
       const freq = await cdp.evaluate(`(() => {
-        const d = JSON.parse(localStorage.getItem('frogger-music-editor-autosave'));
+        const d = JSON.parse(localStorage.getItem('music-studio-autosave'));
         return window.__savedNotes(d, 'lead')[0].freq;
       })()`);
       if (!d || !(freq > 0)) throw new Error('no Lead note in the saved song to measure');
@@ -10812,7 +10864,7 @@ async function main() {
       await loadExample(name);
     };
     const savedNotes = (id) => cdp.evaluate(`(() => {
-      const d = JSON.parse(localStorage.getItem('frogger-music-editor-autosave'));
+      const d = JSON.parse(localStorage.getItem('music-studio-autosave'));
       return window.__savedNotes(d, ${JSON.stringify(id)});
     })()`);
     const setGrid = (value) => cdp.evaluate(`(() => { const g = document.getElementById('grid-select');
@@ -11253,7 +11305,7 @@ async function main() {
       for (let i = 0; i < 6; i++) { await pressKey('ArrowRight'); await new Promise((r) => setTimeout(r, 60)); }
       await new Promise((r) => setTimeout(r, 700));
       const clips = await cdp.evaluate(`(() => {
-        const d = JSON.parse(localStorage.getItem('frogger-music-editor-autosave'));
+        const d = JSON.parse(localStorage.getItem('music-studio-autosave'));
         return d.tracks.lead.map(c => ({ start: c.start, len: c.len, notes: c.notes.filter(n => n.freq === 440).map(n => n.start) }));
       })()`);
       const copies = clips.flatMap(c => c.notes);
@@ -11357,7 +11409,7 @@ async function main() {
       await waitFor(`document.querySelectorAll('#tracks > .track[data-kind="pitch"]').length === 5`);
       await new Promise((r) => setTimeout(r, 700));
       const freqs = await cdp.evaluate(`(() => {
-        const d = JSON.parse(localStorage.getItem('frogger-music-editor-autosave'));
+        const d = JSON.parse(localStorage.getItem('music-studio-autosave'));
         const id = d.trackList.filter(t => t.kind === 'tone').pop().id;
         return window.__savedNotes(d, id).map(n => n.freq).sort((a, b) => a - b);
       })()`);
@@ -11377,7 +11429,7 @@ async function main() {
         fm: { lead: { ratio: 2, depth: 30 } },
       }));
       await new Promise((r) => setTimeout(r, 700));
-      const d = await cdp.evaluate(`JSON.parse(localStorage.getItem('frogger-music-editor-autosave'))`);
+      const d = await cdp.evaluate(`JSON.parse(localStorage.getItem('music-studio-autosave'))`);
       const got = { lead: d.gains.lead, bass: d.gains.bass, masterVol: d.masterVol, eq: d.masterEQ, ratio: d.masterComp.ratio, fm: d.fm.lead };
       const want = { lead: 2, bass: 0, masterVol: 1, eq: { low: 12, mid: -12, high: 0 }, ratio: 20, fm: { ratio: 2, depth: 1 } };
       if (JSON.stringify(got) !== JSON.stringify(want)) {
@@ -11517,7 +11569,7 @@ async function main() {
       await waitFor(`document.querySelectorAll('#tracks > .track[data-kind="pitch"]').length === 3`);
       await new Promise((r) => setTimeout(r, 700));
       const clips = await cdp.evaluate(`(() => {
-        const d = JSON.parse(localStorage.getItem('frogger-music-editor-autosave'));
+        const d = JSON.parse(localStorage.getItem('music-studio-autosave'));
         const copy = d.trackList.find(t => t.name === 'Lead copy').id;
         return { copy: d.tracks[copy].map(c => c.source), lead: d.tracks.lead.map(c => c.source) };
       })()`);
@@ -11528,7 +11580,7 @@ async function main() {
     });
 
     step('Arrange: sourceless clips stay separate in a copy, and a moved clip\'s hidden head never goes below column 0', async () => {
-      const KEY = 'frogger-music-editor-autosave';
+      const KEY = 'music-studio-autosave';
       const markers = [0, 8, 16, 24, 32].map((col, i) => ({ col, name: 'S' + (i + 1) }));
       const moveSection = async (what, to) => {
         const miss = await cdp.evaluate(`(() => {

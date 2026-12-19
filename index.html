@@ -3080,6 +3080,26 @@ const GRID_STEPS = [
 const DEFAULT_GRID = 1;
 const MICRO = 1 / 6;                                   // finest common lattice unit (eighths)
 const quant = (x) => Math.round(x / MICRO) * MICRO;    // re-lattice to kill float drift
+// ---------- Storage key migration ----------
+// Keys written before the music-studio-* rename still live under the frogger-*
+// prefixes from the Frog vs Toad extraction. Copy each old key to its new name
+// when the new one is absent, then remove the old one — an existing browser
+// keeps its unsaved draft, snap choice and collapsed master bar across the
+// update. When both exist the new key wins: the old one can only be a stale
+// copy of it. Runs before every read below, including the autosave recovery
+// block, so a draft stranded under the old name is recovered like any other.
+for (const [oldKey, newKey] of [
+  ['frogger-music-editor-autosave', 'music-studio-autosave'],
+  ['frogger-music-editor-snap', 'music-studio-snap'],
+  ['frogger-master-collapsed', 'music-studio-master-collapsed'],
+]) {
+  try {
+    const oldValue = localStorage.getItem(oldKey);
+    if (oldValue === null) continue;
+    if (localStorage.getItem(newKey) === null) localStorage.setItem(newKey, oldValue);
+    localStorage.removeItem(oldKey);
+  } catch { /* best-effort: a failed copy leaves the old key in place */ }
+}
 // Slip: placing and dragging without snapping, landing on the MICRO lattice
 // instead of the grid. It is a property of *snapping*, not a sixth grid value —
 // `state.grid` is still the length a new note takes and the spacing the guide
@@ -3087,7 +3107,7 @@ const quant = (x) => Math.round(x / MICRO) * MICRO;    // re-lattice to kill flo
 // something for both of those too. Editor state rather than song content, so
 // it is remembered per browser like the metronome and never serialised: the
 // same song opened by someone else should not silently stop snapping.
-let snapOn = localStorage.getItem('frogger-music-editor-snap') !== 'off';
+let snapOn = localStorage.getItem('music-studio-snap') !== 'off';
 const snapToGrid = (x) => (snapOn ? quant(Math.round(x / state.grid) * state.grid) : quant(x));
 // The delta counterpart. Three drags rounded a *delta* rather than a resulting
 // position and so could not route through snapToGrid(); the clip work added a
@@ -3263,7 +3283,7 @@ function colsFromSaved(data, tracks) {
 }
 
 // ---------- Autosave (localStorage) ----------
-const AUTOSAVE_KEY = 'frogger-music-editor-autosave';
+const AUTOSAVE_KEY = 'music-studio-autosave';
 // Beside the draft: whether it held changes nobody saved, and when. The draft
 // itself is overwritten by the next session's first edit (and by any load), so
 // a page that boots after an unsaved session moves that draft aside into
@@ -3276,6 +3296,21 @@ const AUTOSAVE_KEY = 'frogger-music-editor-autosave';
 const AUTOSAVE_META_KEY = 'music-studio-autosave-meta';
 const RECOVER_KEY = 'music-studio-recovered';
 const RECOVER_LIMIT = 5;
+// A failed draft or recovery write used to vanish into a best-effort catch:
+// the person kept editing believing their work was safe when the browser's
+// storage was full. My songs and presets already alert() on a failed write;
+// the autosave path gets the same honesty once per session, through the same
+// toast save confirmations use, so it cannot nag on every debounced write.
+let storageFullWarned = false;
+function warnStorageFull() {
+  if (storageFullWarned) return;
+  storageFullWarned = true;
+  console.warn('localStorage write failed — browser storage may be full.');
+  // showSaveToast and its timer live further down the module; a boot-time
+  // failure (the recovery block runs above them) must not touch that timer
+  // before it is initialised, so the toast waits for the next task.
+  setTimeout(() => showSaveToast('Could not save to browser storage — it may be full. Export a .json file to keep your work.'), 0);
+}
 function readRecoveredList() {
   try {
     const raw = JSON.parse(localStorage.getItem(RECOVER_KEY) || 'null');
@@ -3288,7 +3323,7 @@ function writeRecoveredList(list) {
   try {
     if (list.length) localStorage.setItem(RECOVER_KEY, JSON.stringify(list));
     else localStorage.removeItem(RECOVER_KEY);
-  } catch { /* best-effort */ }
+  } catch { warnStorageFull(); }
 }
 try {
   const meta = JSON.parse(localStorage.getItem(AUTOSAVE_META_KEY) || 'null');
@@ -3320,7 +3355,7 @@ function writeDraftNow() {
     const json = JSON.stringify(currentSongData());
     localStorage.setItem(AUTOSAVE_KEY, json);
     localStorage.setItem(AUTOSAVE_META_KEY, JSON.stringify({ dirty: json !== savedState, at: Date.now() }));
-  } catch { /* best-effort */ }
+  } catch { warnStorageFull(); }
 }
 function autosave() {
   clearTimeout(autosaveTimer);
@@ -9374,7 +9409,7 @@ for (const cell of document.querySelectorAll('.mstrip-master-cell')) {
 // Collapse the whole bottom bar (Tempo/Length/Master) to a slim strip; remembered.
 const masterCollapseBtn = document.getElementById('master-collapse');
 let masterCollapsed = false;
-try { masterCollapsed = localStorage.getItem('frogger-master-collapsed') === '1'; } catch { /* ignore */ }
+try { masterCollapsed = localStorage.getItem('music-studio-master-collapsed') === '1'; } catch { /* ignore */ }
 function applyMasterCollapsed() {
   masterTrackEl.classList.toggle('collapsed', masterCollapsed);
   masterCollapseBtn.textContent = masterCollapsed ? '▸' : '▾';
@@ -9384,7 +9419,7 @@ function applyMasterCollapsed() {
 }
 masterCollapseBtn.addEventListener('click', () => {
   masterCollapsed = !masterCollapsed;
-  try { localStorage.setItem('frogger-master-collapsed', masterCollapsed ? '1' : '0'); } catch { /* ignore */ }
+  try { localStorage.setItem('music-studio-master-collapsed', masterCollapsed ? '1' : '0'); } catch { /* ignore */ }
   applyMasterCollapsed();
 });
 applyMasterCollapsed();
@@ -9407,14 +9442,14 @@ function syncGridUI() {
 gridSelect.addEventListener('change', () => {
   if (gridSelect.value === 'free') {
     snapOn = false;
-    localStorage.setItem('frogger-music-editor-snap', 'off');
+    try { localStorage.setItem('music-studio-snap', 'off'); } catch { /* ignore */ }
     render();
     return; // state.grid keeps its last value — it is still the note length
   }
   const opt = GRID_STEPS.find(g => g.id === gridSelect.value);
   if (!opt) return;
   snapOn = true;
-  localStorage.setItem('frogger-music-editor-snap', 'on');
+  try { localStorage.setItem('music-studio-snap', 'on'); } catch { /* ignore */ }
   state.grid = opt.eighths;
   render(); autosave();
 });
