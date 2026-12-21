@@ -7,6 +7,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 reasoning, measurements and dead ends behind each change are in
 [`DONE.md`](DONE.md).
 
+## [1.7.1] – 2026-12-21
+
+### Changed
+- Help covers the Env panel's Sync, Harmonics and Arpeggio groups, the
+  built-in instrument presets, and how to get between the phone player and
+  the editor.
+
 ## [1.7.0] – 2026-12-21
 
 ### Added
@@ -330,6 +337,7 @@ back to 2026-07-19, is unversioned; `DONE.md` is the record of it.
 - Example songs "Canone", "Dodici" and "Sinfonia Quarta", Bach for three SID
   voices.
 
+[1.7.1]: https://github.com/Ruperto72/music-studio/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/Ruperto72/music-studio/compare/v1.6.8...v1.7.0
 [1.6.8]: https://github.com/Ruperto72/music-studio/compare/v1.6.7...v1.6.8
 [1.6.7]: https://github.com/Ruperto72/music-studio/compare/v1.6.6...v1.6.7
