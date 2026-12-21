@@ -118,7 +118,7 @@ label) laid out left to right:
 
 | Panel | Contents |
 |---|---|
-| **Menu** | Four sections, in order: *file I/O* — Songs library, Save file, Load file, Export code (opens a code box with its own Copy/Close controls), Export MIDI, Import MIDI, Export WAV; *track editing* — Split clip, Heal clips, Timing, Transpose, Dynamics, Add track, Add rhythm track; *device/view* — Connect MIDI keyboard, Fullscreen; *Help* — opens `help.html` in a new tab (`window.open`), not an in-app dialog |
+| **Menu** | Grouped under headings (`.file-menu-head`): *Song* — Songs…, Save (Ctrl+S); *Files* — Save as .json, Load .json, Export code (opens a code box with its own Copy/Close controls), Export MIDI, Import MIDI, Export WAV; *Notes* — Timing…, Transpose…, Dynamics…, Variation…; *Arrangement* — Arrange…, Split clip at playhead, Heal clips at playhead; *Tracks* — Add track, Add rhythm track. Then, unheaded: Connect MIDI keyboard, Drum pads…, Fullscreen; and Back to the player (phone only, see A.15), Help — opens `help.html` in a new tab (`window.open`), not an in-app dialog |
 | **Transport** | Return-to-start (⏮), Stop (■), Play (▶), **Record** (a filled circle — arms nothing itself, it rolls the armed track's capture after a bar of count-in), Loop toggle (↺), **Metronome** toggle (a metronome glyph) — see A.16 |
 | **Bars\|Beats** | LCD-style counter (bar\|beat\|sub-beat, plus mm:ss) |
 | **Tools** | Pen / Eraser / Grab tool segmented control; Undo/Redo |
@@ -296,7 +296,7 @@ now follows the same rule and shares the same column (A.10), so the
 floating FX popover — and its `.th-fx-popover*` CSS — is gone from the app
 entirely.
 
-Available on every track, tonal or rhythm alike. Six groups, listed here in
+Available on every track, tonal or rhythm alike (Vibrato excepted). Seven groups, listed here in
 `TRACK_FX_REGISTRY` order — which is the order the panel renders them in,
 not a signal order, since the sends tap the end of the chain and Vibrato is
 not in the chain at all. Both come from that one table (see B.6). Each group
@@ -305,12 +305,6 @@ separator between groups; these replaced the thin dividers that used to
 stand there, because abbreviations like Thr/Rat/Atk/Rel only read as a
 compressor once you can see which group you are in:
 
-- **Delay / Chorus / Reverb send** (0–100% each): continuous sends to three
-  shared global effect buses, independent of the per-note Echo/Chorus/
-  Reverb toggle buttons in the note inspector (A.9) — this is an always-on
-  per-track level, not a per-note flag. Any of the three can instead be
-  driven by a drawn curve from the Automation panel (A.6); the slider here
-  is the value used wherever no curve point covers a column.
 - **EQ** (Lo/Mid/Hi, ±12dB): a per-track 3-band insert with the same bands as
   the master EQ (A.10) — 200Hz low shelf, 1kHz peak, 4kHz high shelf. First in
   the insert chain, so the compressor after it reacts to the shaped signal
@@ -325,7 +319,18 @@ compressor once you can see which group you are in:
   `0%` = full quality (default).
 - **Tremolo** (Rate Hz / Depth %): a per-track amplitude-modulation LFO.
   `Depth: 0%` (default) leaves the level unmodulated regardless of rate.
-
+- **Formant** (Vowel, Amount %): three narrow bandpass filters at vowel
+  resonances, blended against the dry signal. Vowel scans the five rows of
+  `FORMANT_VOWELS` (AH–EH–EE–OH–OO, Peterson & Barney F1/F2/F3);
+  `formantAt()` interpolates between neighbours so the resonances glide
+  rather than snap, and the knob reads out the nearest vowel's name. A new
+  vowel is one row. `Amount: 0%` (default) leaves the signal dry.
+- **Delay / Chorus / Reverb send** (0–100% each): continuous sends to three
+  shared global effect buses, independent of the per-note Echo/Chorus/
+  Reverb toggle buttons in the note inspector (A.9) — this is an always-on
+  per-track level, not a per-note flag. Any of the three can instead be
+  driven by a drawn curve from the Automation panel (A.6); the slider here
+  is the value used wherever no curve point covers a column.
 - **Vibrato** (Rate, Depth in cents; **tonal tracks only**): pitch wobble on
   every note of the track. The one entry in `TRACK_FX_REGISTRY` that is *not*
   an insert — an LFO on the channel gain can shape an already-summed signal,
@@ -384,10 +389,24 @@ can see which group you are in; the same is true here.
   rule as the FM sliders above: a waveform-specific per-track synth setting,
   shown only for the waveform it applies to. A single note can still override
   it from the inspector (A.9); see B.6 for how the two resolve.
-- The row's title reflects what's shown: "Envelope & Filter", or
-  "Envelope, Filter & FM" / "& Ring" / "& Duty" for those waveforms.
-- **Reset** restores every default (ADSR, filter, FM, duty); **✕** closes the
-  panel without changing anything.
+- Tracks on **Hard sync** get a **Sync** group: the Ratio, plus **Sweep**
+  (0–`SYNC_SWEEP_MAX` = 12 Hz, `state.sync`), which sweeps the ratio
+  `SYNC_SWEEP_DEPTH` (60%) either side. 0 holds it still and is the default,
+  since a sweep changes both spectrum and peak.
+- Tracks on **Harmonics** get a **Harmonics** group: amplitude and phase for
+  each of eight partials (`state.harmonics`, `DEFAULT_HARMONICS` is a plain
+  sine), plus quick-start buttons (`QUICKSTART_SHAPES`: Sine, Saw, Square,
+  Triangle) that fill the sliders with that shape's own partial series as a
+  starting point.
+- Every tonal track gets an **Arpeggio** group: **Speed** in steps per second
+  (8–60), stored as seconds per step in `state.arpRate`. The default is
+  `DEFAULT_ARP_STEP` (0.03 s), the app's value since arpeggio existed; the SID
+  walks one step per video frame (50 Hz on PAL), which is the fast end. A
+  track at the default serialises without the key.
+- The row's title is built from the group captions actually shown.
+- **Reset** walks `ADSR_PANEL_MAPS` (`adsr`, `filter`, `fm`, `duty`,
+  `harmonics`, `sync`, `arpRate`) — everything this panel owns, and nothing
+  else; **✕** closes the panel without changing anything.
 
 ### A.9 Note/effects inspector
 
@@ -451,7 +470,7 @@ appears while a note is selected (with a "✕ Done" pill to dismiss it).
 
 Sticky bottom strip, collapsible to a slim label bar (▾, remembered
 per-browser): the project **Song** name, **Master** volume + **Output** VU,
-**Tempo** (BPM number input), **Meter** (time-signature select), **Length**
+**Tempo** (BPM number input, plus **Tap**), **Meter** (time-signature select), **Length**
 (±1 bar, trims/pads notes, hits, and markers past the new end when
 shrinking), **Grid** (note snap resolution — see A.5), **Swing**, and a
 **Master FX** toggle for the master-bus panel.
@@ -464,6 +483,16 @@ CSS shows/hides based on collapsed state, so the name stays visible either
 way but is only editable when there's room for the "click to rename"
 affordance. (Adding/removing tracks is a menu action, not part of this
 strip — see A.3.)
+
+**Tap** (`tapTempo()`) sets the tempo from taps: the mean of the last
+`TAP_KEEP` (8) intervals, so one early tap nudges rather than throws it and a
+count that drifts on purpose is followed; a pause over `TAP_RESET_MS` (2 s)
+starts a new count. It counts on `pointerdown`, not on click — a click fires
+on release, and how long a finger rests on the button is not part of the beat
+— and takes the keyboard through `click` only when `detail === 0`, so a
+pointer's own trailing click is not a second tap. The number field and Tap
+both go through `setTempo()`, which re-anchors a running transport; every
+assignment to `state.tempo` goes through `clampTempo()` (40–300).
 
 The **Master FX** toggle opens that panel: a row of five **chips**
 (`renderMasterFxChips()`/`buildMasterFxChip()`) that work exactly like a
@@ -647,6 +676,24 @@ Hip-Hop, House, Breakbeat, Funk, Half-time, Bossa Nova, Reggae (one drop)
 and Trap. Each is one table row — nothing about phrasing, velocity or grid
 handling is per-pattern code.
 
+**Euclidean layer.** Below the grooves, the same dialog writes one piece as
+a euclidean rhythm: **Piece**, **Hits** (k), **Steps** (n), **Rotate** and
+**Step** (`EUCLID_STEPS`: 1/8 or 1/16 — a 16th layer brings the 1/16 grid
+with it, for the reason a 16th groove does), with a row of squares showing
+the cycle and seven starting points in `EUCLID_PRESETS` (Tresillo E(3,8),
+Cinquillo E(5,8), the bossa clave E(5,16), …), one row each.
+`euclidPattern()` is Bjorklund's construction rather than the one-line
+Bresenham form: both spread the hits evenly, but Bresenham lands on a
+different *rotation* for most inputs, and then E(5,8) would not read as the
+cinquillo its preset names. It is deliberately a *layer*:
+`insertEuclidLayer()` replaces only its own piece's hits, from the
+playhead's bar to the end, and leaves the rest of the kit alone.
+`euclidHits()` runs the cycle on across bar lines instead of restarting it
+each bar — with a step count that does not divide the bar that is the whole
+point, a polyrhythm — and plays each cycle's first hit full and the rest a
+little back, so the cycle stays audible once it drifts off the bar. ▶ and
+**Insert layer** both call `euclidHits()`, so the preview is what is written.
+
 ### A.11c Key, scale & chord progressions
 
 The bottom bar's **Key** cell holds a tonic (`#key-root`), a scale
@@ -688,19 +735,48 @@ halves of starting a song behave the same way. Its dialog previews through
 `previewGain` on the active track's own voice, so what you audition is what
 Insert writes.
 
-### A.11d Fixing a take: Timing, Transpose, Dynamics
+**Following another track's chords.** The dialog's second half writes a bass
+line or an arpeggio into the active track from the chords *another* tonal
+track is playing (**Follow** picks the source). `CHORD_PARTS` is the table,
+and like `PROGRESSIONS` it stores no pitches: a row is a sequence of **chord
+tones** (`R`, `3`, `5`, `7`, `O` for the root an octave up), a step (`every`:
+eighths, or `'beat'`/`'bar'` so a row means the same in 3/4) and a `gate`.
+`['R', '5']` is root–fifth under a C chord and under an Am alike, so a new
+bass or arpeggio figure is one row.
 
-Three menu dialogs, one shape. All three take their scope from
+- `readChords()` turns the source track into chord spans, and `nameChord()`
+  names each one against `CHORD_QUALITIES`. **The sounding notes decide**;
+  the key only fills in a third or fifth the notes leave out (`keyFill()`),
+  so a minor chord in a major key still gets its minor third.
+- `chordPartNotes()` is the one generator ▶ and Insert both call. The figure
+  restarts on every chord change — a root–fifth bass that carried its phase
+  across a change would land the new chord on its fifth — and steps sit on
+  the song's grid rather than counting from the chord's start.
+- It is a stamp, not a live link: `insertChordPart()` shares
+  `insertProgression()`'s contract through `writeFromBar()`. Change the
+  chords later and insert again.
+
+### A.11d Fixing a take: Timing, Transpose, Dynamics, Variation
+
+Four menu panels, one shape. All four take their scope from
 `timingTargets()` — the multi-selection, else the single selection, else the
-whole active track — and all three say what they will act on before they are
-pressed. They exist because recording deliberately corrects nothing on the way
-in, so each of a note's three axes needs a way to be fixed afterwards:
+whole active track — and all four say what they will act on before they are
+pressed. They are **non-modal** (`dialog.tool-panel`, opened with
+`openToolPanel()` → `show()`): each is used in a select–press–listen loop,
+and a `showModal()` backdrop made the roll unreachable while one was open.
+Because a panel stays open while the selection changes, its scope line is
+re-run from `render()` (`refreshToolPanels()`); since the browser gives a
+non-modal dialog no Escape, each closes itself on Escape only while focus is
+inside it. Arrange (A.11e) and Drum pads (A.16b) are panels of the same kind.
+The first three exist because recording deliberately corrects nothing on the
+way in, so each of a note's three axes needs a way to be fixed afterwards:
 
 | Dialog | Axis | Operations |
 |---|---|---|
 | Timing | time | Quantize (with a strength), Humanize |
 | Transpose | pitch | ± semitone, ± octave, ± scale step, Fit to the scale |
 | Dynamics | velocity | Vary, Accent the beat |
+| Variation | pitch / presence | Neighbour tones, Octave jumps, Thin out |
 
 Timing and Transpose both *move* items, so both go through `applyItemEdit()`:
 two moved items can land on each other on either axis, and the rule for who
@@ -722,7 +798,17 @@ Two decisions worth keeping:
   disagree about what one step up means. `Alt` is the chromatic escape hatch
   and means the same thing whether or not Keep to scale is on.
 
-**Overdub** is not a fourth mechanism. Recording with Loop on already goes
+**Variation** (`runVary()`) makes a variant of a part rather than fixing
+it. Each press changes a share of the notes (**Amount**) and leaves the rest,
+so the part stays recognisably yours; it is genuinely random, like Dynamics'
+Vary, and undo is the way back. *Neighbour tones* moves a note one
+`scaleStep()` (a semitone with no key), *Octave jumps* moves it an octave
+(towards the middle when the other way would clamp) — both settle pitch
+collisions through `moveNotesTo()`, the same way Transpose does. *Thin out*
+leaves notes out but never one on a bar's downbeat, so the thinned part still
+lands where the original did; it is the one variation that works on drums.
+
+**Overdub** is not a fifth mechanism. Recording with Loop on already goes
 round, because `startPlaybackFrom()` wraps to `state.loopStart` and re-anchors
 `playStartCol` there (so `ctxTimeToCol()` still returns the true column on lap
 five) and `commitNote()` goes through `clearOverlaps()` (so replaying a pitch
@@ -731,6 +817,43 @@ alone). The one thing that was wrong lives in `recKeyUp()`: a key held across
 the loop's seam comes up on an *earlier* column, making the raw length
 negative, which the `Math.max` floor quietly turned into a one-step stab. It
 ends at the loop's end now, which is where it actually sounded.
+
+### A.11e Arrange: time across every track
+
+The menu's **Arrange…** panel works on the whole song at once. Everything
+goes through `shiftTime(at, delta)`, the **one** function that moves time:
+every track's items *and* clip windows, automation points, markers, the loop
+and the playhead. A new kind of timed data belongs in it, or it stays put
+while the music moves. It works in **whole bars only** and refuses anything
+else, so the song always stays a whole number of bars; **Length ±** in the
+master bar (`setCols()`) goes through it too.
+
+- **Bars:** *Insert empty bars* / *Delete bars* at **At bar**, **Bars** long.
+  Starts and ends map differently at the boundary (something starting at
+  `at` moves, something ending there stays). A note ringing across `at` has
+  its end moved with the edit, and automation is anchored there
+  (`shiftCurve()`) so the curve holds its value through the gap rather than
+  stretching — which makes insert-then-delete exact.
+- **Sections** are the markers read as whole-bar spans (`songSections()`,
+  from each marker's bar to the next), not a second structure. Each row has
+  *Duplicate* (a copy straight after it), *Copy to end* and *Delete*; **Move**
+  takes a section to the start (or before the first section) or after any
+  section, and the song keeps its length.
+- `duplicateSpan()` takes its copies *before* calling `shiftTime()`. On a
+  split track it copies **clip structure**, not visible items: every window
+  reaching into the section, cut to it, with all its material (hidden too),
+  each copy given a fresh `source` per original so two halves of a split
+  inside the section still heal afterwards. A gap is copied as a gap.
+- `moveSpan()` is `duplicateSpan()` to the destination, then `shiftTime()`
+  cutting the source, with `maxCols` raised by the section's length for the
+  instant both exist — a move never changes the length, so it must not hit
+  the 72-bar ceiling (`MAX_COLS`). It also lifts out the hidden material of
+  every clip whose window lies outside the section
+  (`liftHiddenOutside()`/`restoreLifted()`, found again via the `MOVE_KEEP`
+  symbol) and puts it back at the same distance from the clip's edge.
+
+Markers are in the undo snapshot because Arrange moves them; the loop is not,
+being editor state.
 
 ### A.12 Help — a standalone page, not an in-app dialog
 
@@ -1053,10 +1176,23 @@ note in exactly one place. Two things differ:
   *sound* soft, or the velocity is invisible until after the take. Hits
   follow the usual **absent means full** rule, so a kit played at full level
   serialises exactly as it did before velocity could reach it.
-- **Drums come through the General MIDI map** (`GM_DRUM_REVERSE`, shared with
-  file import). A note that maps to no kit piece is dropped rather than
-  folded onto the nearest one, which would put hits on the grid that were
-  never played.
+- **Drums resolve through `drumForMidiNote()`**: the learned pad map first,
+  then the General MIDI map (`GM_DRUM_REVERSE`). MIDI *file* import uses
+  `GM_DRUM_REVERSE` alone — a file's notes were written for General MIDI, not
+  for this desk's pads. A note that maps to no kit piece is dropped rather
+  than folded onto the nearest one, which would put hits on the grid that
+  were never played — but not silently: it is shown and announced with its
+  note number (*"MIDI note 61 plays no drum"*), since a silent pad cannot be
+  told apart from one whose message never arrived, and the number is exactly
+  what mapping it takes.
+
+**Drum pads…** (menu) is a non-modal panel with one row per kit piece: the
+notes that currently play it, and a **Learn** button. Press Learn, hit a pad,
+and that note now plays the piece; the learning hit is captured *before* the
+armed-track check, so it works with nothing armed, and it is auditioned but
+not recorded. **Back to General MIDI** forgets every learned pad. The map
+lives in `localStorage` (`music-studio-drum-pads`, `{ note: piece }`,
+range-checked on load): it describes the keyboard on this desk, not the song.
 
 A note-on with **velocity 0 is a note off** — a real and common encoding
 rather than an edge case, since many keyboards never send `0x80` at all;
@@ -1089,7 +1225,7 @@ undo history) — there's no reactive framework, no virtual DOM, no diffing.
 state = {
   trackList,   // [{ id, name, color, kind: 'tone'|'rhythm' }], ordered;
                // rhythm entries always stay grouped after every tonal entry
-  tracks,      // id -> Note[] (tonal) | Hit[] (rhythm)
+  tracks,      // id -> Clip[]: { start, len, source, notes: Note[] | Hit[] } (see B.3)
   gains, waveform, pan, mute, solo,  // id -> value, the mixer
   tempo,       // BPM
   songName,    // display name (not song "content" — excluded from undo)
@@ -1160,14 +1296,14 @@ layer percussion — and the editor creates them that way too: every
 note-editing interaction is **pitch-aware**, so a note only ever conflicts
 with another note at the *same* pitch overlapping it in time (see B.5).
 
-### B.3 Song data schema (JSON, `version: 2`)
+### B.3 Song data schema (JSON, `version: 3`)
 
 The shape returned by `currentSongData()` / accepted by `applySongData()`
 — this is both the save-file format and the Songs-library example format:
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "songName": "string",
   "tempo": 120,
   "cols": 576,
@@ -1179,11 +1315,15 @@ The shape returned by `currentSongData()` / accepted by `applySongData()`
   "gains": { "lead": 0.9 }, "waveform": { "lead": "square" }, "pan": { "lead": 0 },
   "masterVol": 0.45,
   "mute": { "lead": false }, "solo": { "lead": false },
-  "tracks": { "lead": [/* Note[] */], "rhythm": [/* Hit[] */] },
+  "tracks": { "lead": [{ "start": 0, "len": null, "source": "c1", "notes": [/* Note[] */] }],
+              "rhythm": [{ "start": 0, "len": null, "source": "c2", "notes": [/* Hit[] */] }] },
   "automation": { "lead": { "gain": [{ "col": 0, "value": 0.9 }], "delay": [{ "col": 0, "value": 0.2 }] } },
   "adsr": { "lead": { "attack": 0.05, "decay": 0.15, "sustain": 0.7, "release": 0.15 } },
   "filter": { "lead": { "cutoff": 20000, "q": 0.707, "envAmount": 0 } },
   "fm": { "lead": { "ratio": 2, "depth": 0 } },
+  "arpRate": { "lead": 0.03 },
+  "sync": { "lead": { "sweep": 0 } },
+  "harmonics": { "lead": { "amps": [1, 0, 0, 0, 0, 0, 0, 0], "phases": [0, 0, 0, 0, 0, 0, 0, 0] } },
   "fxSend": { "lead": { "delay": 0, "chorus": 0, "reverb": 0 } },
   "comp": { "lead": { "threshold": -24, "ratio": 1, "attack": 0.01, "release": 0.25 } },
   "crush": { "lead": { "amount": 0 } },
@@ -1191,6 +1331,9 @@ The shape returned by `currentSongData()` / accepted by `applySongData()`
   "vibrato": { "lead": { "rate": 5.5, "depth": 0 } },
   "duty": { "lead": 0.25 },
   "eq": { "lead": { "low": 0, "mid": 0, "high": 0 } },
+  "formant": { "lead": { "vowel": 0, "amount": 0 } },
+  "activeFx": { "lead": { "eq": { "bypassed": false } } },
+  "kit": { "rhythm": "retro" },
   "sidechain": { "enabled": false, "depth": 0.5 },
   "masterEQ": { "low": 0, "mid": 0, "high": 0 },
   "masterComp": { "threshold": -24, "ratio": 1, "attack": 0.01, "release": 0.25 },
@@ -1200,6 +1343,29 @@ The shape returned by `currentSongData()` / accepted by `applySongData()`
 }
 ```
 
+Every per-track map after `tracks` is sparse: a track at the default has no
+entry at all (the values above are those defaults, shown for shape), and the
+list of them is `SPARSE_TRACK_MAPS`.
+
+**Clips.** A track's part is a list of clips — windows onto material. `start`
+and `len` place the window (`len: null` means "to the end of the song", what
+a whole-track clip has until it is trimmed), and an item sounds only while it
+falls inside its window, so trimming an edge *hides* material rather than
+deleting it, and pulling the edge back brings it back. Notes are stored in
+**timeline** columns, not clip-relative ones: an earlier clip-relative
+`offset` meant reading through copies, and the app identifies a note by the
+object itself (selection, the multi-select Set, removal, every drag), so
+copies silently broke all of it. Everything reads through `trackNotes()` and
+writes through `setTrackNotes()`; `setClips()` keeps clips sorted,
+non-overlapping and non-empty and drops a selection that no longer exists.
+**Split clip** (`splitClipAt()`) gives both halves a full copy of the
+material and the same `source`; **Heal clips** (`healClipsAt()`) is its exact
+inverse — same source, exactly adjacent windows, each side keeping the part
+its window governed. Moving a clip moves all its material, hidden included,
+so a later trim still reveals what was beyond that edge. A `version: 2` file
+(flat note lists) loads through `toClips()`, which wraps each part in one
+whole-track clip; nothing else needs to know which version it was.
+
 Loading is defensive/additive: `restoreTrackList()` rebuilds
 tracks/gains/waveform/pan/mute/solo from whatever `trackList`+`tracks` are
 present (tolerating old files with no `trackList` by inferring tonal tracks
@@ -1207,10 +1373,11 @@ from the data's keys) and clears every sparse per-track map through
 `SPARSE_TRACK_MAPS` — it has to, because `applySavedMix()` only *sets* what
 the file contains, so anything left behind would survive into the next song
 (see the end of B.8). `applySavedMix()` then overlays
-gains/waveform/pan/mute/solo/markers/automation/adsr/duty and the six
-`TRACK_FX_REGISTRY`-driven groups (fxSend/eq/comp/crush/tremolo/vibrato —
-see B.6) from the loaded data where present, validating each field's
-shape/range.
+gains/waveform/pan/mute/solo/markers/automation, the Env panel's maps
+(adsr/filter/fm/duty/arpRate/sync/harmonics), the kit and the
+`TRACK_FX_REGISTRY`-driven groups (fxSend/eq/comp/crush/tremolo/formant/
+vibrato — see B.6) from the loaded data where present, validating each
+field's shape/range.
 `cols` is clamped to `[1 bar, MAX_COLS=576]`; if absent, it's derived from
 the last note/hit's end, rounded up to a whole bar.
 
@@ -1941,16 +2108,25 @@ previewGain taps in separately (click-to-hear), bypassing mute/solo.
 ### B.7 Undo/history
 
 `snapshotSong()` serializes the undo-relevant subset of state — `tempo`,
-`cols`, `tracks`, `trackList`, `gains`/`waveform`/`pan`/`mute`/`solo`,
-`automation`, `adsr`, `filter`, `fm`, `fxSend`, `comp`, `crush`, `tremolo`,
-`eq`
-— to a JSON string (*not* `songName`, `markers`, the song-global `masterEQ`/
-`masterComp`/`masterParallel`/`sidechain`/`masterCrush`/`swing` settings, or
-view-only state like collapsed tracks — these are treated as project-level
-settings or presentation state rather than undo-able edits).
+`cols`, `timeSig`, `markers`, `tracks`, `trackList`,
+`gains`/`waveform`/`pan`/`mute`/`solo`, and every map in `SPARSE_TRACK_MAPS`
+(walked, not listed, so a new per-track setting cannot be left out) — to a
+JSON string. `timeSig` rides along because `cols` does (undoing a meter
+change otherwise left a length that was no longer whole bars), and `markers`
+because Arrange moves them with the music (A.11e). *Not* included:
+`songName`, `key`/`scale`, the song-global master settings
+(`masterEQ`/`masterComp`/`masterParallel`/`sidechain`/`masterCrush`/`swing`),
+the loop range, and view-only state like collapsed tracks — project-level
+settings or presentation state rather than undo-able edits. Loading a song or
+starting a new one is a new document: `applySongData()`/`createNewSong()` end
+with `resetHistory()`, since an undo across a load would put one song's parts
+under another's name.
 `checkpointHistory()` (debounced 400ms from `render()`) pushes the previous
-snapshot onto `undoStack` if it differs from the last committed one, capped
-at 100 entries; `undo()`/`redo()` swap between `undoStack` and `redoStack`
+snapshot onto `undoStack` if it differs from the last committed one. Each
+stack is capped at `HISTORY_LIMIT` (100) entries **and** at
+`HISTORY_BYTES_LIMIT` (8 MiB of snapshot text), oldest first, always keeping
+at least one — a long, dense song keeps a shorter history instead of pinning
+tens of megabytes; `undo()`/`redo()` swap between `undoStack` and `redoStack`
 and call `restoreSnapshot()`, which also rebuilds the audio graph's channel
 nodes for any track added/removed by the undo and reapplies the
 `TRACK_FX_REGISTRY` groups that have something to reapply — every one but
@@ -1959,17 +2135,34 @@ with the note and so picks the change up on the next scheduled chunk.
 
 ### B.8 Persistence & Song I/O
 
-- **Autosave**: every `render()` schedules a debounced (400ms) `localStorage`
-  write of the full `currentSongData()`-shaped payload under a fixed key,
-  purely as a crash-recovery safety net. It is **write-only** — never read
-  back automatically. The page always boots into the **starter layout**
-  (`STARTER_TRACKS`, built by `starterProject()` — never seeded from saved
-  data), so song selection always goes through the explicit Songs menu
-  (A.11) rather than a reload-time prompt.
-- **Local songs**: named saves under a second `localStorage` key, an
-  object keyed by name; listed/loaded/deleted from the Songs dialog.
-- **File save/load**: **Save file** writes `currentSongData()` out as a
-  `.json` file (name slugified from the song name); **Load file** reads a
+- **Save** (menu, Ctrl+S, `saveSong()`) writes the song to **My songs**
+  (`localStorage`, `music-studio-songs`, an object keyed by name; listed,
+  loaded and deleted from the Songs dialog) under the song's name.
+  `savedSlot` is the entry this document came from, which Save overwrites
+  without asking; any *other* entry of the same name gets a question.
+- **Unsaved changes** are one comparison: `savedState` is the serialised
+  `currentSongData()` taken when the document was last loaded, started,
+  saved or written to a file (`markClean()`, also called by
+  `resetHistory()`), and `isDirty()` compares against it.
+  `confirmDiscard(what)` is asked by every path that replaces the song
+  (Songs loads, New song, Load .json, the phone player), and `beforeunload`
+  asks on close.
+- **Autosave** (`autosave()`, debounced 400 ms) writes `currentSongData()`
+  to `music-studio-autosave`, plus a meta record saying whether that draft
+  held unsaved changes. It is **never restored automatically**: the page
+  always boots into the **starter layout** (`STARTER_TRACKS`, built by
+  `starterProject()`), so song selection always goes through the Songs menu.
+  A page that boots after an *unsaved* session moves that draft aside into
+  `music-studio-recovered` — a **list**, newest first, capped at
+  `RECOVER_LIMIT` (5), so a second unsaved session cannot replace the first
+  one's work — and the Songs dialog offers each back as an *Unsaved* row at
+  the top of My songs. `writeDraftNow()` is the undebounced write under
+  `autosave()`: a load, a new song and a save call it directly, since until
+  the meta is rewritten it still calls the previous document unsaved. A
+  failed write (storage full) is reported once per session through the same
+  toast Save uses.
+- **File save/load**: **Save as .json** writes `currentSongData()` out as a
+  `.json` file (name slugified from the song name); **Load .json** reads a
   chosen file through the same `applySongData()` path as everything else.
   Both — plus **Export MIDI** and **Export WAV** below — go through
   `saveBlobAs()`/`showOpenFilePicker()`: a native OS file picker in
@@ -1998,12 +2191,13 @@ with the note and so picks the change up on the next scheduled chunk.
 in two. The *seeded* maps — `tracks`, `gains`, `waveform`, `pan`, `mute`,
 `solo` — get one entry per track with a real default, so a load rebuilds
 them from the track list. The *sparse* maps — `automation`, `adsr`,
-`filter`, `fm`, `fxSend`, `comp`, `crush`, `tremolo`, `vibrato`, `duty`,
-`eq`, `activeFx` — treat an absent entry as the default, so a load has to
-clear them wholesale before applying the file. Those twelve are named once, in
+`filter`, `fm`, `arpRate`, `sync`, `harmonics`, `fxSend`, `comp`, `crush`,
+`tremolo`, `vibrato`, `duty`, `eq`, `formant`, `activeFx`, `kit` at the time
+of writing — treat an absent entry as the default, so a load has to clear
+them wholesale before applying the file. They are named once, in
 `SPARSE_TRACK_MAPS`, and `currentSongData()`, `snapshotSong()`,
-`restoreSnapshot()`, `restoreTrackList()`, `createNewSong()` and
-`removeTrack()` all walk it. **A new per-track setting goes in that list,
+`restoreSnapshot()`, `restoreTrackList()`, `createNewSong()`,
+`removeTrack()` and `duplicateTrack()` all walk it. **A new per-track setting goes in that list,
 not into six call sites.**
 
 It is a list because it used to be six hand-written ones, and four had
@@ -2035,9 +2229,12 @@ less than a save does is worth very little.
 | `dev-server.js` | Dependency-free static file server, used for local development and by `verify.js`; stays plain (no auto-open) since it also runs headlessly. |
 | `dev.js` | Wraps `dev-server.js` for interactive use — spawns it, polls until it responds, then opens it in the default browser. |
 | `start.cmd` | Windows double-click entry point — checks `node` is on `PATH`, then runs `node dev.js`. |
-| `cdp.js` | Shared Chrome DevTools Protocol plumbing — `findBrowser()`, `launchChrome()`, `openPage()`, the `CDP` class — behind `verify.js`, `shots.js` and `icons.js`. Exists because the same ~120 lines were hand-copied into two tools and drifted (`shots.js` shipped without the hardcoded browser install-path list its sibling had); a third copy was about to be written when this was pulled out instead. Also `requireFreePort()`, which both server-spawning tools call before starting their own `dev-server.js`: each spawns a server and then waits for the port to answer, and `waitForHttp()` cannot tell whose answer it got — a spawn that dies of `EADDRINUSE` leaves the wait succeeding against whatever was already listening. A run whose server outlived it (a timeout, a Ctrl-C) therefore made every later run drive that abandoned tree while reporting confident verdicts about code the browser never loaded. `verify.js` additionally kills its server from a `SIGINT`/`SIGTERM` handler, since the `finally` that normally cleans up only runs when the process gets to finish. |
-| `shots.js` | Regenerates `docs/img/*.png`, the screenshots README.md links to. Same shape as `verify.js` — own dev-server, headless Chromium over CDP, Node built-ins only — and checked in for the same reason the test is: a picture of a UI goes stale loudly, so re-shooting has to be a command rather than an afternoon. Each shot names the viewport it is framed for and reaches its state through the app's real gestures (the Songs menu, a chip click), so a screenshot cannot show something the app can't actually reach. |
+| `cdp.js` | Shared Chrome DevTools Protocol plumbing — `findBrowser()` (including hardcoded install paths, since Chrome registers an App Paths key rather than a `PATH` entry), `launchChrome()`, `openPage()`, the `CDP` class — behind `verify.js`, `shots.js` and `icons.js`; don't copy it back into a tool. Also `requireFreePort()`, which both server-spawning tools call before starting their own `dev-server.js`, because `waitForHttp()` cannot tell whose server answered and a leftover one from an earlier run would otherwise be tested instead (see `DONE.md`). |
+| `shots.js` | Regenerates `docs/img/*.png`, the screenshots README.md links to, and `docs/img/help/*.png`, the ones `help.html` uses. Same shape as `verify.js` — own dev-server, headless Chromium over CDP, Node built-ins only — and checked in for the same reason the test is: a picture of a UI goes stale loudly, so re-shooting has to be a command rather than an afternoon. Each shot names the viewport it is framed for and reaches its state through the app's real gestures (the Songs menu, a chip click), so a screenshot cannot show something the app can't actually reach. |
 | `icons.js` | Draws the app icon and writes every file the manifest, `index.html` and `sw.js` declare — `icons/icon.svg`/`icon-maskable.svg` written directly, the six PNGs screenshotted off them via `cdp.js`. Checked in for the same reason `shots.js` is: the previous icons came from a one-off script nobody kept, so changing the icon meant writing a PNG encoder from scratch. Now it's `node icons.js`. It is both a command and a module: it draws only under `require.main === module`, and exports `MARK`/`markup()`/`OUTPUTS` so `verify.js`'s icon audit can compare the committed SVGs against the drawing itself rather than trusting that they look plausible. |
-| `verify.js` | A permanent, dependency-free headless-browser smoke test — drives the app over the Chrome DevTools Protocol (`WebSocket` + JSON-RPC, Node built-ins only) through a handful of core interactions and fails on any wrong expectation or console error/exception. Not a full test suite; a reusable regression check. Its first two steps never open a browser: `auditBundledSongs()` reads `songs/*.json` and checks every field against what `applySavedMix()` accepts, and `auditIcons()` checks the manifest, `index.html`'s `<link>`s and `sw.js`'s `SHELL_URLS` both against each other and against `icons/` on disk — each with its constants extracted from the real files so the audit cannot drift from what the app actually does. They run first because a bad example ships to everyone who opens the Songs menu, and because hearing about either costs seconds rather than the browser run's minutes. Every step resets the app itself, which is what makes `--only <substring>` honest: a step run alone means what it means in the suite, and one step is a minute instead of the whole suite's twenty. All 67 steps have been run against a copy of the app with the thing they describe deliberately broken — see `DONE.md` for what that turned up, including the two rules it cost the most to learn (check that an injection actually reaches the code the step exercises before believing a verdict, and run one injection at a time). |
+| `verify.js` | A permanent, dependency-free headless-browser smoke test — drives the app over the Chrome DevTools Protocol (`WebSocket` + JSON-RPC, Node built-ins only) through a handful of core interactions and fails on any wrong expectation or console error/exception. Not a full test suite; a reusable regression check. Its first two steps never open a browser: `auditBundledSongs()` reads `songs/*.json` and checks every field against what `applySavedMix()` accepts, and `auditIcons()` checks the manifest, `index.html`'s `<link>`s and `sw.js`'s `SHELL_URLS` both against each other and against `icons/` on disk — each with its constants extracted from the real files so the audit cannot drift from what the app actually does. They run first because a bad example ships to everyone who opens the Songs menu, and because hearing about either costs seconds rather than the browser run's minutes. Every step resets the app itself, which is what makes `--only <substring>` honest: a step run alone means what it means in the suite, and one step is a minute instead of the whole suite's twenty. Also run in CI (`.github/workflows/verify.yml`) on pushes to `main` and on pull requests. Each step is meant to be checked against a copy of the app with the thing it describes deliberately broken — see `DONE.md` for what that turned up, including the two rules it cost the most to learn (check that an injection actually reaches the code the step exercises before believing a verdict, and run one injection at a time). |
+| `help.html` | The user guide: a standalone page opened in its own tab, with its own `<style>`, a sticky table of contents, two walkthroughs ("Getting started", "From idea to song") and reference sections. Its footer reads `APP_VERSION` out of `index.html` over `fetch()`. Precached by `sw.js`. |
 | `manifest.webmanifest`, `sw.js`, `icons/` | PWA installability and offline caching — the icon set itself is `icons.js`'s output, not hand-drawn. |
+| `CHANGELOG.md` | What changed in each version, written for users (Keep a Changelog). Versions are `APP_VERSION` in `index.html` and are tagged `vX.Y.Z`. |
+| `CLAUDE.md` | Short orientation for an editing session: commands, a file map and the rules not to break. Points here for the rest. |
 | `TODO.md` / `DONE.md` | What is left to build, and the working journal behind what is. A finished item moves from one to the other rather than staying as a `[x]` in a list of what remains — `TODO.md` is meant to be read start to finish, which it stops being once four fifths of it is done. `DONE.md` carries the measurements, the hypotheses that were ruled out and how, and why each solution looks the way it does rather than like the obvious alternative; several entries record a claim that turned out to be wrong, which is the part that is most expensive to discover twice. |

@@ -19,6 +19,27 @@ Ordningen är den `TODO.md` hade, inte kronologisk.
 
 ---
 
+## DESIGN.md i kapp med koden (2026-12-21)
+
+- [x] **DESIGN.md hade halkat efter.** Låtformatet beskrevs som `version: 2`
+  med platta notlistor, fast koden skriver `version: 3` med klipp sedan
+  klippmodellen kom; själva klippmodellen fanns inte beskriven alls. Arrange,
+  Variation, de följande stämmorna i Chords-dialogen, euklidiska lager, Tap
+  tempo, Save/osparat-läget/återställningslistan, Drum pads, Formant och
+  Env-panelens Sync-, Harmonics- och Arpeggio-grupper saknades helt. Menyn,
+  undo-ögonblicksbilden (saknade `timeSig`, `markers` och storlekstaket),
+  autosave-beskrivningen ("write-only") och filkartan ("All 67 steps", ingen
+  `help.html`) var inaktuella. Allt är uppdaterat och varje namn och
+  UI-text kontrollerat mot koden.
+- **`cdp.js` finns för att verktygen hade glidit isär.** Samma ~120 rader
+  var handkopierade i två verktyg, och `shots.js` saknade listan med
+  hårdkodade installationssökvägar som `verify.js` hade — så på en dator där
+  Chrome inte ligger på `PATH` (det vanliga, eftersom installeraren skriver
+  en App Paths-nyckel) hittade `shots.js` ingen webbläsare alls. En tredje
+  kopia var på väg när koden bröts ut. Stod tidigare i DESIGN.md:s filkarta.
+
+---
+
 ## CLAUDE.md bantad (2026-12-21)
 
 - [x] **CLAUDE.md gick från 78 kB till drygt 9 kB.** Den läses in i varje
