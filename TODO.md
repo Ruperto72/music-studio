@@ -23,9 +23,11 @@ hur roligt det vore att bygga.
 - [ ] **Molnsynk och live-redigering** (flera personer i samma låt samtidigt).
   Kräver en server, vilket appen i dag inte har och inte kan få utan att
   bryta grundregeln om noll beroenden och statisk drift på GitHub Pages.
-  Det som *går* utan server är delningslänkar: hela låten komprimerad i ett
-  URL-fragment, så en låt kan skickas vidare utan att laddas upp någonstans.
-  Se även "Lagring / delning" nedan.
+  I dag ligger sparade låtar bara i `localStorage` i webbläsaren, utan
+  delning eller synk mellan enheter; Save file / Load file är hela svaret på
+  "flytta en låt någon annanstans". Det som *går* utan server är
+  delningslänkar: hela låten komprimerad i ett URL-fragment, så en låt kan
+  skickas vidare utan att laddas upp någonstans.
 
 - [ ] **Alternativa tagningar per spår.** Ett spår får flera stämmor, en aktiv
   — "spela in en till version av refrängen utan att förlora den här".
@@ -39,30 +41,6 @@ hur roligt det vore att bygga.
   något" i dag, och duplicera spår täcker resten — vill man ha två versioner
   kan man ha två spår och stänga av det ena. Tas upp igen när det visar sig
   att den saknas i praktiken snarare än i teorin.
-
-## Inte planerat
-
-- [ ] **Fliksystem i inspektorn** — avfärdat: det finns gott om plats när man
-  kör på dator, och vid tre grupper vinner flikar ingenting. Grupperingen ur
-  skissen nedan är sedan gjord *utan* flikar (Pitch, Sound och Add chord som
-  handling, se `DONE.md`), med två avvikelser: portamento hör till Pitch,
-  eftersom det utesluter bend och arpeggio, och duty till Sound, eftersom
-  pulsbredd är klang. Om panelen
-  någon gång växer till 8–10 grupper är det värt att ta upp igen, eftersom
-  man då scrollar förbi en växande hög med stängda rubriker. Skissen som
-  togs fram: `Selected note` och `Delete` ligger kvar utanför flikarna
-  (identitet respektive destruktiv handling), och resten delas i **Sound**
-  (Modulation + Texture/FX — alla booleska på/av), **Pitch**
-  (bend/duty/arpeggio) och **Chord** (den enda handlingen som *skapar*
-  noter, till skillnad från allt annat som är egenskaper). En prick på
-  fliken när något i den är aktivt återställer en del av överblicken, men
-  bara att *något* är på, inte vad.
-
-## Lagring / delning
-
-- [ ] **Bara lokalt.** Sparade låtar ligger i `localStorage` i webbläsaren;
-  ingen delning via länk och ingen synk mellan enheter. Save file / Load
-  file är i dag hela svaret på "flytta en låt någon annanstans".
 
 ## Småsaker
 
