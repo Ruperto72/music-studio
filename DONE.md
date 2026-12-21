@@ -19,6 +19,37 @@ Ordningen är den `TODO.md` hade, inte kronologisk.
 
 ---
 
+## WAV-exportens kvarvarande avvikelse: webbläsarens summering (2026-12-21)
+
+- [x] **Orsaken är Chromium, inte appen.** Två renderingar i samma
+  sidladdning skiljer sig eftersom en nod med tre eller fler ingångar
+  adderar dem i en ordning som inte är stabil mellan renderingar, och
+  flyttalsaddition är inte associativ. Isolerat i ett tomt
+  `OfflineAudioContext` (ingen app-kod): N oscillatorer → en `GainNode`,
+  sex renderingar, jämförda mot den första:
+  2 ingångar 0/5 olika; 3 ingångar 5/5, max 3·10⁻⁸; 8 ingångar 5/5,
+  max 3,6·10⁻⁷; 32 ingångar 5/5, max 7,6·10⁻⁶. Två ingångar kommuterar
+  exakt (a+b = b+a), vilket är varför det gamla testet med "två enkla
+  toner i ett tomt projekt" var bitidentiskt och fick renderingen att se
+  reproducerbar ut i sig.
+- **De fyra återstående misstänkta mättes först, och ingen av dem är
+  orsaken** (`cinematic`, första 64 kolumnerna, två renderingar per
+  variant): baslinje olika från 12 ms, max −137 dBFS — storleken på en
+  sista-bit-avrundning. Utan per-not-echo/chorus/crush, utan
+  sidechain-duckning, utan automation: fortfarande olika från 12 ms
+  (max −97, −95,5 resp. −89,6 dBFS — det varierar mellan körningar, så
+  siffrorna jämförs inte sinsemellan). Bara tonala spår: olika från 5,2 s.
+  Bara trummor: bitidentiskt i den körningen. Hela låten (128 s): 120 av
+  128 sekunder olika, max −76,8 dBFS; filter och återkopplingar förstärker
+  avrundningsskillnaden men inte till något hörbart.
+- **Ingen åtgärd i appen.** Att tvinga varje summeringspunkt till
+  tvåingångsträd skulle röra hela grafen för en skillnad som ligger ~77 dB
+  under fullskala. Följden att känna till: en WAV-export är inte
+  bitreproducerbar, så jämför aldrig två exporter med en hash. Jämför
+  inom en tolerans.
+
+---
+
 ## MIDI-learn för trumpaddar (2026-12-21, 1.7.0)
 
 - [x] **En omappad trumnot säger ifrån.** `handleMidiMessage()` släppte

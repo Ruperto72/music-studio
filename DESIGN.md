@@ -1882,8 +1882,12 @@ previewGain taps in separately (click-to-hear), bypassing mute/solo.
   within one page load. Measured, that difference is **−121 dBFS RMS, peaking
   at −79 dBFS** — 104 dB below the signal, and 0.075% of the exported 16-bit
   samples differing by at most 4 LSB. Audibly identical, in other words;
-  numerical noise in the last bits rather than a different mix. See TODO.md for
-  what the investigation ruled out.
+  numerical noise in the last bits rather than a different mix. The cause is
+  the browser: Chromium sums a node's inputs in an order that is not stable
+  between renders, and with three or more inputs a different order rounds
+  differently (reproduced in a bare `OfflineAudioContext` with no app code;
+  two inputs commute exactly and never differ). See DONE.md for the
+  measurements.
   Each buffer gets its
   **own** generator rather than sharing one stream: a shared one would make
   each buffer's contents depend on which others had already been built, and

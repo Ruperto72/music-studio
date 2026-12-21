@@ -58,35 +58,6 @@ hur roligt det vore att bygga.
   fliken när något i den är aktivt återställer en del av överblicken, men
   bara att *något* är på, inte vad.
 
-## Öppna frågor
-
-- [ ] **Var den återstående avvikelsen i WAV-exporten kommer ifrån är okänt.**
-  När jag seedade bruset skrev jag att exporten därmed blev reproducerbar.
-  Det stämde inte, och jag hann skriva in det i README och DESIGN innan jag
-  hade end-to-end-beviset (bägge är rättade). Två fullständiga exporter av
-  samma låt skiljer sig fortfarande — **även två i rad i samma sidladdning**,
-  vilket visar att det som återstår sitter i själva renderingen och inte i
-  vad sidan bygger vid uppstart.
-  Vad mätningen visade för `Popcorn` (92 s): de första 6 sekunderna var exakt
-  lika, sedan skilde sig 36 av 92 sekunder. Alltså ingen genomgående
-  nivåskillnad, utan något som slår till för vissa ljud. (`Popcorn` togs
-  senare bort ur biblioteket — mätningen står som den gjordes, men vill man
-  köra om den får man välja en annan låt.)
-  **Uteslutet, med mätning:** de seedade buffertarna (hashade *under* varje
-  rendering — bitidentiska, så seedningen gör exakt vad den ska),
-  AudioWorklet-nedsamplaren (blockerad modulladdning → 0 worklets, ändå
-  olika), `ConvolverNode` (ersatt med en gain-nod, ändå olika),
-  `DynamicsCompressorNode` (likaså) och röstpoolningen (`acquireVoice`
-  tvingad att returnera null, ändå olika). Och: **två enkla toner i ett tomt
-  projekt renderas identiskt**, så webbläsarens offline-rendering är
-  reproducerbar i sig — det är något låten använder som inte är det.
-  Kvar att undersöka: per-not-effekterna (echo/chorus/crush-vägarna),
-  sidechain-duckningen, automationsramperna, och trumschemaläggningen.
-  Storleken *är* mätt och är ohörbar, vilket gör det här till en öppen
-  nyfikenhetsfråga snarare än en bugg. Skripten ligger inte i repot; de
-  renderar en låt två gånger och jämför dels FNV-hashar per kanal och per
-  sekund, dels sampel för sampel.
-
 ## Lagring / delning
 
 - [ ] **Bara lokalt.** Sparade låtar ligger i `localStorage` i webbläsaren;
