@@ -19,6 +19,32 @@ Ordningen är den `TODO.md` hade, inte kronologisk.
 
 ---
 
+## MIDI-learn för trumpaddar (2026-12-21, 1.7.0)
+
+- [x] **En omappad trumnot säger ifrån.** `handleMidiMessage()` släppte
+  tyst en not som inte fanns i `GM_DRUM_REVERSE`, så en pad som inte kom
+  fram gick inte att skilja från en som inte kändes igen. Nu går den genom
+  `showSaveToast()` — synlig toast *och* `announce()` — med notnumret, som
+  är precis det man behöver för att mappa den. Fortfarande släppt, inte
+  vikt till närmaste ljud: det skulle lägga träffar som aldrig spelades.
+- [x] **Mappning per webbläsare.** `drumForMidiNote()` slår upp
+  `music-studio-drum-pads` (`localStorage`, `{not: ljud}`) före
+  `GM_DRUM_REVERSE`. Editor-inställning, inte låtdata: den beskriver
+  klaviaturen på skrivbordet, inte låten. MIDI-filimporten läser
+  fortfarande bara `GM_DRUM_REVERSE` — en fils noter skrevs för General
+  MIDI, inte för någons paddar. Värden valideras vid inläsning (heltal
+  0–127, ett `RHYTHM_ROWS`-ljud).
+- [x] **Drum pads-panelen** är en icke-modal `tool-panel`, eftersom man
+  slår på paddar medan den är öppen. Learn sätter `drumPadLearning`; nästa
+  note-on fångas *före* arm-kontrollen i `handleMidiMessage()`, så det
+  går att lära utan ett armat spår, och den träffen spelas upp men spelas
+  inte in. Raderna uppdateras på plats i stället för att byggas om, så
+  fokus stannar på Learn-knappen när `render()` kör `refreshToolPanels()`.
+  `verify.js` MIDI-steg täcker meddelandet, inlärningen och återställningen;
+  det nya påståendet föll mot den gamla koden innan det godtogs.
+
+---
+
 ## CI, lagringsnycklar och ångra-minne (2026-12-19, PR #183–#185)
 
 - [x] **`verify.js` körs i CI.** `.github/workflows/verify.yml` kör hela

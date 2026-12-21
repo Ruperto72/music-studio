@@ -1561,6 +1561,21 @@
     </div>
   </dialog>
 
+  <dialog id="drum-pads-dialog" class="tool-panel" aria-labelledby="drum-pads-title">
+    <div class="help-head">
+      <h2 id="drum-pads-title"><span data-glyph="midiIn"></span> Drum pads</h2>
+      <button id="drum-pads-close">Close ✕</button>
+    </div>
+    <div class="songs-body">
+      <p class="songs-note" id="drum-pads-status" role="status">Press Learn beside a sound, then hit the pad that should play it.</p>
+      <div id="drum-pads-list"></div>
+      <div class="tool-action">
+        <div class="tool-action-row"><button id="drum-pads-reset">Back to General MIDI</button></div>
+        <p class="tool-note">Forgets every learned pad. Saved in this browser, not in the song.</p>
+      </div>
+    </div>
+  </dialog>
+
   <h1 class="sr-only">Web Audio Studio — synth-based music studio</h1>
   <a class="skip-link" href="#daw">Skip to the track grid</a>
   <!-- Announces what keyboard navigation just selected; see announce(). -->
@@ -1622,6 +1637,8 @@
         <div class="file-menu-section">
           <button id="midi-input-btn" class="file-menu-item" data-glyph="midiPort" aria-pressed="false"
                   title="Play a connected MIDI keyboard into the armed track, with its velocity"><span class="file-menu-label">Connect MIDI keyboard</span></button>
+          <button id="drum-pads-btn" class="file-menu-item" data-glyph="midiIn"
+                  title="Choose which drum sound each pad on your MIDI keyboard plays">Drum pads…</button>
           <button id="fullscreen-btn" class="file-menu-item" data-glyph="fullscreen" aria-pressed="false">Fullscreen</button>
         </div>
         <div class="file-menu-section">
@@ -1866,7 +1883,7 @@ import { TEMPO_BPM } from './js/song-data.js';
 // Web App Manifest spec has no such member and inventing one would be a field
 // nothing reads. Wiring any of them to this string would tie a release number
 // to a schedule that is not a release schedule.
-const APP_VERSION = '1.6.8';
+const APP_VERSION = '1.7.0';
 
 // ---- Song length in columns (eighth-notes), derived from the loaded song. ----
 let COLS = 64;
@@ -14124,6 +14141,79 @@ function syncMidiUI() {
   btn.setAttribute('aria-pressed', String(!!midiAccess && midiInputNames.size > 0));
   btn.disabled = !navigator.requestMIDIAccess;
 }
+// Which drum each incoming note plays. Learned pads come first and General
+// MIDI fills in the rest; the learned map is per browser like the other
+// editor preferences, since it describes the keyboard on this desk, not the
+// song. MIDI file import keeps reading GM_DRUM_REVERSE alone: a file's notes
+// were written for General MIDI, not for this desk's pads.
+const DRUM_PADS_KEY = 'music-studio-drum-pads';
+function readDrumPadMap() {
+  const out = {};
+  try {
+    const raw = JSON.parse(localStorage.getItem(DRUM_PADS_KEY) || '{}');
+    for (const [k, v] of Object.entries(raw || {})) {
+      const n = Number(k);
+      if (Number.isInteger(n) && n >= 0 && n <= 127 && RHYTHM_ROWS.includes(v)) out[n] = v;
+    }
+  } catch { /* ignore */ }
+  return out;
+}
+let drumPadMap = readDrumPadMap();
+let drumPadLearning = null; // the kit piece waiting for a pad, while Learn is pressed
+const drumForMidiNote = (note) => drumPadMap[note] || GM_DRUM_REVERSE[note];
+function learnDrumPad(note) {
+  const type = drumPadLearning;
+  drumPadLearning = null;
+  drumPadMap[note] = type;
+  try { localStorage.setItem(DRUM_PADS_KEY, JSON.stringify(drumPadMap)); } catch { /* ignore */ }
+  const track = isRhythm(state.recTrack) ? state.recTrack : (isRhythm(state.activeTrack) ? state.activeTrack : RHYTHM_TRACK_IDS[0]);
+  previewHit(track, type, 1, 0);
+  refreshDrumPads(`MIDI note ${note} now plays ${RHYTHM_TITLES[type] || RHYTHM_LABELS[type]}`);
+}
+const drumPadsDialog = document.getElementById('drum-pads-dialog');
+const drumPadsStatus = document.getElementById('drum-pads-status');
+const drumPadRows = new Map();
+for (const type of RHYTHM_ROWS) {
+  const row = el('div', 'tool-action-row');
+  const name = el('span'); name.textContent = RHYTHM_TITLES[type] || RHYTHM_LABELS[type];
+  name.style.minWidth = '7em';
+  const notes = el('span', 'tool-note');
+  const learn = document.createElement('button');
+  learn.textContent = 'Learn';
+  learn.setAttribute('aria-label', `Learn a pad for ${name.textContent}`);
+  learn.addEventListener('click', () => {
+    if (!midiAccess) connectMidiInput();
+    drumPadLearning = drumPadLearning === type ? null : type;
+    refreshDrumPads(drumPadLearning ? `Hit the pad for ${name.textContent}…` : null);
+  });
+  row.append(learn, name, notes);
+  document.getElementById('drum-pads-list').appendChild(row);
+  drumPadRows.set(type, { notes, learn });
+}
+// Updates the rows in place rather than rebuilding them, so focus stays on
+// the Learn button just pressed.
+function refreshDrumPads(message) {
+  for (const [type, { notes, learn }] of drumPadRows) {
+    const nums = [];
+    for (let n = 0; n <= 127; n++) if (drumForMidiNote(n) === type) nums.push(n);
+    notes.textContent = nums.length ? 'notes ' + nums.join(', ') : 'no pad';
+    learn.setAttribute('aria-pressed', String(drumPadLearning === type));
+  }
+  if (message) { drumPadsStatus.textContent = message; announce(message); }
+}
+document.getElementById('drum-pads-btn').addEventListener('click', () => {
+  closeFileMenu();
+  openToolPanel(drumPadsDialog, () => refreshDrumPads());
+});
+document.getElementById('drum-pads-close').addEventListener('click', () => drumPadsDialog.close());
+drumPadsDialog.addEventListener('close', () => { drumPadLearning = null; refreshDrumPads(); });
+document.getElementById('drum-pads-reset').addEventListener('click', () => {
+  drumPadMap = {};
+  drumPadLearning = null;
+  try { localStorage.removeItem(DRUM_PADS_KEY); } catch { /* ignore */ }
+  refreshDrumPads('Pads are back to General MIDI');
+});
+
 // Note on with velocity 0 is a note off — a real and common encoding, not an
 // edge case: many keyboards never send 0x80 at all, so treating it as a press
 // leaves every note stuck on.
@@ -14134,15 +14224,19 @@ function handleMidiMessage(e) {
   const note = a, raw = b || 0;
   const id = 'midi:' + note;
   if (kind === 0x80 || raw === 0) { recKeyUp(id); return; }
+  if (drumPadLearning) { learnDrumPad(note); return; }
   const track = state.recTrack;
   if (!track) return; // nothing armed: the same silence the letter keys give
   const vel = midiVelToVel(raw);
   if (isRhythm(track)) {
-    const type = GM_DRUM_REVERSE[note];
+    const type = drumForMidiNote(note);
     // A kit has ten pieces and a keyboard has 128 notes; one that maps to
     // nothing is dropped rather than folded onto some nearest piece, which
-    // would put hits on the grid that were never played.
+    // would put hits on the grid that were never played. Dropped out loud,
+    // though: a silent pad can't be told apart from one whose message never
+    // arrived, and the note number is exactly what mapping it takes.
     if (type) recDrumDown(id, type, vel);
+    else showSaveToast(`MIDI note ${note} plays no drum — map it under Menu › Drum pads`);
     return;
   }
   if (note < MIDI_MIN || note > MIDI_MAX) return;

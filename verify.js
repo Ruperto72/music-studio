@@ -5802,6 +5802,29 @@ async function main() {
       if (Math.abs(hits[0].vel - 0.5) > 1e-9) {
         throw new Error(`velocity 64 should map to 0.50, got ${JSON.stringify(hits[0])}`);
       }
+      // Dropped, but not silently: the note number is what mapping it takes.
+      const said = await cdp.evaluate(`document.getElementById('a11y-status').textContent`);
+      if (!said.includes('MIDI note 21')) {
+        throw new Error(`an unmapped drum note should be announced with its number, got "${said}"`);
+      }
+
+      // Learn: press Learn beside Shaker, hit the pad, and from then on note
+      // 21 plays a shaker — and only on this browser, not in the song.
+      await cdp.evaluate(`document.getElementById('drum-pads-btn').click()`);
+      await waitFor(`document.getElementById('drum-pads-dialog').open`);
+      await cdp.evaluate(`document.querySelector('#drum-pads-list button[aria-label="Learn a pad for Shaker"]').click()`);
+      await cdp.evaluate(`window.__midi([0x99, 21, 100]); window.__midi([0x89, 21, 0]);`);
+      await waitFor(`JSON.parse(localStorage.getItem('music-studio-drum-pads') || '{}')['21'] === 'shaker'`);
+      if ((await savedItems(1)).length !== 1) throw new Error('the pad hit while learning should not be recorded');
+      await cdp.evaluate(`window.__midi([0x99, 21, 100]); window.__midi([0x89, 21, 0]);`);
+      const learned = (await savedItems(2)).map(h => h.type).sort();
+      if (JSON.stringify(learned) !== '["shaker","snare"]') {
+        throw new Error(`a learned pad should play its sound, got ${JSON.stringify(learned)}`);
+      }
+      await cdp.evaluate(`document.getElementById('drum-pads-reset').click()`);
+      if (await cdp.evaluate(`localStorage.getItem('music-studio-drum-pads')`) !== null) {
+        throw new Error('Back to General MIDI should forget the learned pads');
+      }
     });
 
     step('Rhythm: a hit carries a velocity that reaches the audio graph and the saved file', async () => {

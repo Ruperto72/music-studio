@@ -7,6 +7,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 reasoning, measurements and dead ends behind each change are in
 [`DONE.md`](DONE.md).
 
+## [1.7.0] – 2026-12-21
+
+### Added
+- **Drum pads…** in the menu: teach each pad on your MIDI keyboard which
+  drum sound it plays. Press Learn beside a sound and hit the pad. The
+  mapping is kept in this browser.
+
+### Fixed
+- A MIDI pad that maps to no drum sound used to do nothing at all. Now the
+  app tells you its note number.
+
 ## [1.6.8] – 2026-12-19
 
 ### Changed
@@ -319,6 +330,7 @@ back to 2026-07-19, is unversioned; `DONE.md` is the record of it.
 - Example songs "Canone", "Dodici" and "Sinfonia Quarta", Bach for three SID
   voices.
 
+[1.7.0]: https://github.com/Ruperto72/music-studio/compare/v1.6.8...v1.7.0
 [1.6.8]: https://github.com/Ruperto72/music-studio/compare/v1.6.7...v1.6.8
 [1.6.7]: https://github.com/Ruperto72/music-studio/compare/v1.6.6...v1.6.7
 [1.6.6]: https://github.com/Ruperto72/music-studio/compare/v1.6.5...v1.6.6
