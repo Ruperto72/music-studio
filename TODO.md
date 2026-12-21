@@ -67,13 +67,3 @@ hur roligt det vore att bygga.
 ## Småsaker
 
 - [ ] **Endast engelskt UI** (`<html lang="en">`) — ingen lokalisering.
-
-## I ett annat repo
-
-- [ ] **Frog vs Toad-spelets `audio.js` behöver uppdateras manuellt.**
-  Formatbrottet `RHYTHM_TRACK` → `RHYTHM_TRACKS` gör att en färsk
-  "⤓ Export code"-output inte längre går att klistra in rakt av i spelets
-  nuvarande `audio.js`, som fortfarande förväntar sig det gamla enstaka
-  `RHYTHM_TRACK`-objektet. Måste göras i
-  [frogger-multiplayer](https://github.com/Ruperto72/frogger-multiplayer),
-  inte här.
