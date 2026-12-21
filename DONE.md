@@ -19,6 +19,42 @@ Ordningen är den `TODO.md` hade, inte kronologisk.
 
 ---
 
+## CLAUDE.md bantad (2026-12-21)
+
+- [x] **CLAUDE.md gick från 78 kB till drygt 9 kB.** Den läses in i varje
+  session och hade vuxit till några jätterader (den längsta 17 000 tecken)
+  fulla av mätningar och historik — precis det som enligt projektets egen
+  regel hör hemma här. Kvar finns kommandon, filkarta, de bindande reglerna
+  och leveranskonventionerna; resten hänvisar till `DESIGN.md` och hit.
+  Inaktuella tal ströks i stället för att rättas ("~3800 lines" mot 15 108,
+  "All 67 steps" mot 175, fyra exempellåtar mot 21). Den gamla texten
+  finns i git-historiken. Det mesta fanns redan här eller i `DESIGN.md`;
+  det som inte gjorde det står nedan.
+- **Inbyggda instrument är inställningar, inte kod.** `BUILTIN_PRESETS` är
+  rader i exakt samma form som ett sparat preset, så att ladda ett går via
+  `applyPresetToTrack()` och att spara över det ger ett vanligt
+  användarpreset. Motorn hade redan FM, filter med eget envelope och ADSR
+  per not: ett elpiano är hög FM-kvot med lågt djup, alltså en tabellrad.
+  En akustisk flygel saknas med avsikt — den kräver samplingar, och då
+  slutar en låts `.json` vara självbärande (se `TODO.md`, Sampling).
+- **FX-chippen bär inga rattar.** När chippen hade en popover per effekt
+  mättes en rad med sju effekter till 152 px över sex rader och headern
+  till 260×371, så två spår fyllde hela DAW-ytan. Bokstav+ikon-chip är
+  44 px, raden 46 px och headern 265 px; kontrollerna flyttade till
+  inspektorkolumnen.
+- **Varje kit har en egen glyf** (`kitRetro`/`kitEighties`/`kitAcoustic`
+  via `kitGlyphOf()`), som ritar formen på en träffs avklingning: en smal
+  spik, en svans avskuren av en vägg, en lång jämn avtoning. Utan dem gick
+  de tre kiten bara att skilja åt genom att läsa namnen.
+- **Move tappade dolt material** utanför sektionen. `moveSpan()` lyfter nu
+  ut allt dolt material i varje klipp vars fönster ligger utanför sektionen
+  (`liftHiddenOutside()`/`restoreLifted()`, klippet återfunnet via
+  symbolnyckeln `MOVE_KEEP`) och lägger tillbaka det på samma avstånd från
+  klippets kant. Att bara lyfta det som låg inuti sektionen staplade det på
+  kolumner som snittet just hade stängt.
+
+---
+
 ## WAV-exportens kvarvarande avvikelse: webbläsarens summering (2026-12-21)
 
 - [x] **Orsaken är Chromium, inte appen.** Två renderingar i samma
