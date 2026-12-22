@@ -845,9 +845,9 @@ master bar (`setCols()`) goes through it too.
   each copy given a fresh `source` per original so two halves of a split
   inside the section still heal afterwards. A gap is copied as a gap.
 - `moveSpan()` is `duplicateSpan()` to the destination, then `shiftTime()`
-  cutting the source, with `maxCols` raised by the section's length for the
+  cutting the source, with `limit` raised by the section's length for the
   instant both exist — a move never changes the length, so it must not hit
-  the 72-bar ceiling (`MAX_COLS`). It also lifts out the hidden material of
+  the 72-bar ceiling (`maxCols()`). It also lifts out the hidden material of
   every clip whose window lies outside the section
   (`liftHiddenOutside()`/`restoreLifted()`, found again via the `MOVE_KEEP`
   symbol) and puts it back at the same distance from the clip's edge.
@@ -1077,7 +1077,8 @@ keyboard** (A.16b), rather than clicked in. Three controls make that up:
 - **Record** in the transport starts **one bar of count-in** (clicks on
   every beat of a bar, whether or not the metronome is on — you asked to
   record, so you get the beat you are recording against), then rolls the
-  transport and captures. Pressing it again, or Stop, ends the take.
+  transport exactly one bar after the first click, on the audio clock, and
+  captures. Pressing it again, or Stop, ends the take.
   `<body>` carries `counting-in` during the count-in and `playing` after, so
   the two states are visually distinct. Nothing is armed ⇒ the button
   announces "Arm a track with its R button first" and does nothing else.
@@ -1377,8 +1378,10 @@ gains/waveform/pan/mute/solo/markers/automation, the Env panel's maps
 (adsr/filter/fm/duty/arpRate/sync/harmonics), the kit and the
 `TRACK_FX_REGISTRY`-driven groups (fxSend/eq/comp/crush/tremolo/formant/
 vibrato — see B.6) from the loaded data where present, validating each
-field's shape/range.
-`cols` is clamped to `[1 bar, MAX_COLS=576]`; if absent, it's derived from
+field's shape/range. Notes, hits and clip windows go through `cleanClips()`,
+which drops what cannot be placed or played.
+`cols` is rounded up to whole bars and clamped to `[1 bar, maxCols()]`
+(`MAX_COLS` = 576, rounded up to whole bars in the song's meter); if absent, it's derived from
 the last note/hit's end, rounded up to a whole bar.
 
 A separate **code-export** path (**Export code**) serializes only
@@ -2096,7 +2099,11 @@ previewGain taps in separately (click-to-hear), bypassing mute/solo.
   (`ctx.currentTime` + lookahead), then re-arms via `setTimeout` for the
   next chunk once the current one is about to finish — not a real-time
   per-frame scheduler, so it stays sample-accurate regardless of
-  `requestAnimationFrame` jitter. Capping each chunk keeps every scheduling
+  `requestAnimationFrame` jitter. Muted tracks are scheduled as well and
+  silenced by their channel gain, so an unmute is heard at once; only the WAV
+  export skips them. Portamento pairs are found over the whole stretch being
+  played (`runFrom`/`runTo`), not per chunk, so a glide across a boundary is
+  one voice. Capping each chunk keeps every scheduling
   burst bounded regardless of total song length — scheduling the whole
   remaining song in one synchronous call (the original design) creates
   enough `AudioNode`s for a long, dense song to visibly freeze the page for

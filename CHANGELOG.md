@@ -7,6 +7,35 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 reasoning, measurements and dead ends behind each change are in
 [`DONE.md`](DONE.md).
 
+## [1.7.3] – 2026-12-22
+
+### Fixed
+- Import MIDI: a file longer than the longest song says how many notes were
+  left out, instead of hiding them past the end. Drums get a kit track of
+  their own when the song has none, instead of disappearing.
+- Undoing a tempo change while playing no longer makes the playhead jump, and
+  a track's Delay follows a tempo change right away.
+- A note's Bend follows when you move the note with the arrow keys or by
+  dragging.
+- A Portamento glide sounds the same during playback as in the WAV export,
+  wherever in the song it falls.
+- Opening a damaged or hand-written song file: broken notes are dropped, and
+  the meter and master level no longer carry over from the song before.
+- Export code includes the pan of single notes and drum hits.
+- Updating the app no longer clears offline copies of other apps on the same
+  site.
+
+## [1.7.2] – 2026-12-22
+
+### Fixed
+- Unmuting a track, or releasing Solo, while the song plays is heard at once.
+  It could stay silent for up to eight bars.
+- Automation that jumps on a section boundary, as Arrange makes when it copies
+  a section, jumps during playback too instead of turning into a slow fade.
+- A 72-bar song switched to 7/8 or 5/4 got stuck: Length − and + did nothing.
+- Recording starts exactly one bar after the first count-in click. It started
+  about 40 ms early, so what you played landed late.
+
 ## [1.7.1] – 2026-12-21
 
 ### Changed
@@ -337,6 +366,8 @@ back to 2026-07-19, is unversioned; `DONE.md` is the record of it.
 - Example songs "Canone", "Dodici" and "Sinfonia Quarta", Bach for three SID
   voices.
 
+[1.7.3]: https://github.com/Ruperto72/music-studio/compare/v1.7.2...v1.7.3
+[1.7.2]: https://github.com/Ruperto72/music-studio/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/Ruperto72/music-studio/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/Ruperto72/music-studio/compare/v1.6.8...v1.7.0
 [1.6.8]: https://github.com/Ruperto72/music-studio/compare/v1.6.7...v1.6.8

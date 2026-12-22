@@ -19,6 +19,50 @@ Ordningen är den `TODO.md` hade, inte kronologisk.
 
 ---
 
+## Fyra uppspelningsfel ur en kodgranskning (2026-12-22)
+
+- [x] **Unmute under uppspelning var tyst till nästa chunk.** `playOnce()`
+  hoppade över mutade spår när chunken lades ut, så det fanns inget att släppa
+  fram: RMS 0 efter unmute mot 0,36 för ett spår som aldrig varit mutat.
+  Alternativet var att schemalägga om som `setTempo()`, men det klipper
+  klingande toner på alla spår. Nu läggs mutade spår ut live och kanalens gain
+  tystar dem. Priset är noder för spår som inte hörs; exporten hoppar
+  fortfarande över dem.
+- [x] **Ett automationssteg på en chunkgräns blev en fade.** Två punkter på
+  samma kolumn är ett steg, och `automationValueAt()` svarar med värdet *före*.
+  Rätt för rampen fram till chunkens slut, fel för nästa chunks start.
+  Exporten är en enda chunk och lät därför rätt.
+- [x] **576 kolumner är inte hela takter i 7/8 eller 5/4.** Låten klämdes till
+  576, och `shiftTime()` flyttar bara hela takter, så Length −/+ gjorde
+  ingenting. `maxCols()` rundar taket *uppåt* (581 i 7/8, 580 i 5/4); nedåt
+  hade lagt de sista noterna utanför låten.
+- [x] **Inspelningen började före inräkningens etta.** Klicken låg på
+  ljudklockan 100 ms fram, starten 50 ms efter att en `setTimeout` löst ut:
+  39–41 ms för tidigt i tre mätningar. Ettan räknas nu från första klicket.
+
+## Resten av kodgranskningen (2026-12-22)
+
+- [x] **Portamento över en chunkgräns var två röster live, en i exporten.**
+  Parningen gjordes per chunk. Nu paras hela sträckan som spelas och chunken
+  lägger bara ut sina egna noter. Sträckan börjar om vid Play, seek och varje
+  varv i loopen: då har ingen not glidit in i målet, så det måste låta självt.
+- [x] **Ångrat tempo under uppspelning flyttade spelhuvudet** (tio kolumner i
+  testet): ångra satte `state.tempo` direkt. Går nu genom `setTempo()`, som
+  även håller Delay-sändens tid; den sattes tidigare bara när grafen byggdes.
+- [x] **Bend följde med vid Transpose men inte vid piltangent eller drag.**
+  Regeln låg inline på ett av fyra ställen. `setNoteMidi()` är nu det enda.
+  Draget räknar från värdet före gesten, annars samlas avrundningen.
+- [x] **MIDI-import** lade noter efter takt 72 utanför låten och slängde
+  trummor i en låt utan trumspår, båda utan ett ord. Taket höjdes inte: det
+  finns för renderingstiden.
+- [x] **Laddaren litade på noterna.** Saknad `freq` blev NaN och volym-
+  automation på 1000 gick rakt ut. Okända trumslag blir hihat i stället för att
+  tas bort, eftersom de redan lät så.
+- [x] **Service workern raderade alla cachar på origin**, och GitHub Pages
+  delar origin mellan ett kontos projekt. Filtrerar nu på prefixet.
+- [x] **Export code** tappade pan per not och slag; `null` som låtfil kastade i
+  stället för att avvisas.
+
 ## DESIGN.md i kapp med koden (2026-12-21)
 
 - [x] **DESIGN.md hade halkat efter.** Låtformatet beskrevs som `version: 2`
