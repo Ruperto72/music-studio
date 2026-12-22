@@ -1378,7 +1378,8 @@ gains/waveform/pan/mute/solo/markers/automation, the Env panel's maps
 (adsr/filter/fm/duty/arpRate/sync/harmonics), the kit and the
 `TRACK_FX_REGISTRY`-driven groups (fxSend/eq/comp/crush/tremolo/formant/
 vibrato — see B.6) from the loaded data where present, validating each
-field's shape/range.
+field's shape/range. Notes, hits and clip windows go through `cleanClips()`,
+which drops what cannot be placed or played.
 `cols` is rounded up to whole bars and clamped to `[1 bar, maxCols()]`
 (`MAX_COLS` = 576, rounded up to whole bars in the song's meter); if absent, it's derived from
 the last note/hit's end, rounded up to a whole bar.
@@ -2100,7 +2101,9 @@ previewGain taps in separately (click-to-hear), bypassing mute/solo.
   per-frame scheduler, so it stays sample-accurate regardless of
   `requestAnimationFrame` jitter. Muted tracks are scheduled as well and
   silenced by their channel gain, so an unmute is heard at once; only the WAV
-  export skips them. Capping each chunk keeps every scheduling
+  export skips them. Portamento pairs are found over the whole stretch being
+  played (`runFrom`/`runTo`), not per chunk, so a glide across a boundary is
+  one voice. Capping each chunk keeps every scheduling
   burst bounded regardless of total song length — scheduling the whole
   remaining song in one synchronous call (the original design) creates
   enough `AudioNode`s for a long, dense song to visibly freeze the page for

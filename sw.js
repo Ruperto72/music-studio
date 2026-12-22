@@ -1,6 +1,6 @@
 // Minimal offline cache for the PWA shell. No dependencies, no build step —
 // bump CACHE_NAME whenever a precached shell file changes so clients pick up the update.
-const CACHE_NAME = 'music-studio-v109';
+const CACHE_NAME = 'music-studio-v110';
 const SHELL_URLS = [
   './index.html',
   './help.html',
@@ -52,7 +52,9 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      // Only this app's: caches belong to the origin, and GitHub Pages serves
+      // every project of an account from the same one.
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('music-studio-') && k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

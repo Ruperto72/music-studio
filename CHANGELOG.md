@@ -7,6 +7,24 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 reasoning, measurements and dead ends behind each change are in
 [`DONE.md`](DONE.md).
 
+## [1.7.3] – 2026-12-22
+
+### Fixed
+- Import MIDI: a file longer than the longest song says how many notes were
+  left out, instead of hiding them past the end. Drums get a kit track of
+  their own when the song has none, instead of disappearing.
+- Undoing a tempo change while playing no longer makes the playhead jump, and
+  a track's Delay follows a tempo change right away.
+- A note's Bend follows when you move the note with the arrow keys or by
+  dragging.
+- A Portamento glide sounds the same during playback as in the WAV export,
+  wherever in the song it falls.
+- Opening a damaged or hand-written song file: broken notes are dropped, and
+  the meter and master level no longer carry over from the song before.
+- Export code includes the pan of single notes and drum hits.
+- Updating the app no longer clears offline copies of other apps on the same
+  site.
+
 ## [1.7.2] – 2026-12-22
 
 ### Fixed
@@ -348,6 +366,7 @@ back to 2026-07-19, is unversioned; `DONE.md` is the record of it.
 - Example songs "Canone", "Dodici" and "Sinfonia Quarta", Bach for three SID
   voices.
 
+[1.7.3]: https://github.com/Ruperto72/music-studio/compare/v1.7.2...v1.7.3
 [1.7.2]: https://github.com/Ruperto72/music-studio/compare/v1.7.1...v1.7.2
 [1.7.1]: https://github.com/Ruperto72/music-studio/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/Ruperto72/music-studio/compare/v1.6.8...v1.7.0

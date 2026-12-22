@@ -40,6 +40,29 @@ Ordningen är den `TODO.md` hade, inte kronologisk.
   ljudklockan 100 ms fram, starten 50 ms efter att en `setTimeout` löst ut:
   39–41 ms för tidigt i tre mätningar. Ettan räknas nu från första klicket.
 
+## Resten av kodgranskningen (2026-12-22)
+
+- [x] **Portamento över en chunkgräns var två röster live, en i exporten.**
+  Parningen gjordes per chunk. Nu paras hela sträckan som spelas och chunken
+  lägger bara ut sina egna noter. Sträckan börjar om vid Play, seek och varje
+  varv i loopen: då har ingen not glidit in i målet, så det måste låta självt.
+- [x] **Ångrat tempo under uppspelning flyttade spelhuvudet** (tio kolumner i
+  testet): ångra satte `state.tempo` direkt. Går nu genom `setTempo()`, som
+  även håller Delay-sändens tid; den sattes tidigare bara när grafen byggdes.
+- [x] **Bend följde med vid Transpose men inte vid piltangent eller drag.**
+  Regeln låg inline på ett av fyra ställen. `setNoteMidi()` är nu det enda.
+  Draget räknar från värdet före gesten, annars samlas avrundningen.
+- [x] **MIDI-import** lade noter efter takt 72 utanför låten och slängde
+  trummor i en låt utan trumspår, båda utan ett ord. Taket höjdes inte: det
+  finns för renderingstiden.
+- [x] **Laddaren litade på noterna.** Saknad `freq` blev NaN och volym-
+  automation på 1000 gick rakt ut. Okända trumslag blir hihat i stället för att
+  tas bort, eftersom de redan lät så.
+- [x] **Service workern raderade alla cachar på origin**, och GitHub Pages
+  delar origin mellan ett kontos projekt. Filtrerar nu på prefixet.
+- [x] **Export code** tappade pan per not och slag; `null` som låtfil kastade i
+  stället för att avvisas.
+
 ## DESIGN.md i kapp med koden (2026-12-21)
 
 - [x] **DESIGN.md hade halkat efter.** Låtformatet beskrevs som `version: 2`

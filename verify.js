@@ -11719,12 +11719,15 @@ async function main() {
         const real = BaseAudioContext.prototype.createAnalyser;
         BaseAudioContext.prototype.createAnalyser = function () { const a = real.call(this); window.__an.push(a); return a; };
         window.__peak = async (ms) => {
-          const buf = new Float32Array(256), top = window.__an.map(() => 0), end = performance.now() + ms;
+          // By size, not by position: the Seeking step's tap on the output is
+          // installed on every later page and is an analyser of its own.
+          const own = window.__an.filter((a) => a.fftSize === 256).slice(0, 3); // lead, bass, rhythm: trackList order
+          const buf = new Float32Array(256), top = own.map(() => 0), end = performance.now() + ms;
           while (performance.now() < end) {
-            window.__an.forEach((a, i) => { if (a.fftSize !== 256) return; a.getFloatTimeDomainData(buf); for (const v of buf) top[i] = Math.max(top[i], Math.abs(v)); });
+            own.forEach((a, i) => { a.getFloatTimeDomainData(buf); for (const v of buf) top[i] = Math.max(top[i], Math.abs(v)); });
             await new Promise((r) => setTimeout(r, 8));
           }
-          return top.slice(0, 3); // lead, bass, rhythm: trackList order
+          return top;
         };
       })()`);
       await cdp.evaluate(`document.getElementById('play').click()`);
@@ -11803,6 +11806,218 @@ async function main() {
       if (accents.length < 2) throw new Error(`expected the count-in's accent and the downbeat's, got ${JSON.stringify(accents)}`);
       const gap = accents[1] - accents[0];
       if (Math.abs(gap - 1) > 0.001) throw new Error(`one bar at 240 BPM is 1 s, the downbeat came ${gap.toFixed(4)} s after the count-in's first click`);
+    });
+
+    // Builds a one-track SMF (480 PPQ) from [tick, ...bytes] events and feeds it
+    // to the import control, the way a picked file arrives.
+    const importMidiEvents = async (events) => {
+      const vlq = (n) => { const out = [n & 0x7f]; while ((n >>= 7)) out.unshift((n & 0x7f) | 0x80); return out; };
+      let last = 0;
+      const ev = [];
+      for (const [tick, ...bytes] of events) { ev.push(...vlq(tick - last), ...bytes); last = tick; }
+      ev.push(0, 0xff, 0x2f, 0);
+      const bytes = [0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xe0, 0x4d, 0x54, 0x72, 0x6b, 0, 0, (ev.length >> 8) & 255, ev.length & 255, ...ev];
+      await pickFile('import-midi-input', 'import.mid', Buffer.from(bytes));
+    };
+    const pickFile = async (inputId, name, content) => {
+      const file = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'ms-pick-')), name);
+      fs.writeFileSync(file, content);
+      const doc = await cdp.send('DOM.getDocument', {});
+      const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#' + inputId });
+      await cdp.send('DOM.setFileInputFiles', { nodeId, files: [file] });
+      await new Promise((r) => setTimeout(r, 900));
+    };
+    const catchAlerts = () => cdp.evaluate(`window.__alerts = []; window.alert = (m) => { window.__alerts.push(String(m)); }; window.confirm = () => true;`);
+
+    step('MIDI import: notes past the longest song are left out and counted', async () => {
+      await fresh();
+      await catchAlerts();
+      const ev = [];
+      for (let bar = 0; bar < 80; bar++) ev.push([bar * 1920, 0x90, 60, 100], [bar * 1920 + 480, 0x80, 60, 0]);
+      await importMidiEvents(ev);
+      await waitFor(`(JSON.parse(localStorage.getItem('music-studio-autosave')) || {}).cols === 576`, 8000)
+        .catch(() => { throw new Error('the import never filled the song'); });
+      const d = await draft();
+      const added = d.trackList.find((t) => !['lead', 'harmony', 'bass', 'pad', 'rhythm'].includes(t.id));
+      const notes = await savedNotes(added.id);
+      const alerts = await cdp.evaluate(`window.__alerts`);
+      if (d.cols !== 576 || notes.length !== 72) throw new Error(`72 bars should hold 72 of the 80 notes, got ${notes.length} in ${d.cols} columns`);
+      if (alerts.length !== 1 || !/72 bars/.test(alerts[0]) || !/\b8 notes/.test(alerts[0])) throw new Error(`the import should say that 8 notes were left out, it said ${JSON.stringify(alerts)}`);
+    });
+
+    step('MIDI import: drums get a kit track of their own when the song has none', async () => {
+      await fresh();
+      await loadSong('NoKit', songData({ trackList: [{ id: 'lead', name: 'Lead', color: '#33ccff', kind: 'tone' }], tracks: { lead: [] } }));
+      await catchAlerts();
+      await importMidiEvents([[0, 0x99, 36, 100], [60, 0x89, 36, 0], [480, 0x99, 38, 100], [540, 0x89, 38, 0]]);
+      const d = await draft();
+      const kits = d.trackList.filter((t) => t.kind === 'rhythm');
+      if (kits.length !== 1) throw new Error(`expected one new kit track, got ${JSON.stringify(d.trackList)}`);
+      const hits = await savedNotes(kits[0].id);
+      if (hits.map((h) => h.type + h.start).join() !== 'kick0,snare2') throw new Error(`expected a kick and a snare, got ${JSON.stringify(hits)}`);
+    });
+
+    step('Transport: undoing a tempo change while playing keeps the playhead where it is', async () => {
+      await fresh();
+      await loadSong('UndoTempo', songData({ tempo: 240, cols: 64 }));
+      const setTempo = (v) => cdp.evaluate(`(() => { const t = document.getElementById('tempo'); t.value = ${v}; t.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+      await setTempo(60);
+      await cdp.evaluate(`document.getElementById('play').click()`);
+      await waitFor(`document.body.classList.contains('playing')`, 8000);
+      await new Promise((r) => setTimeout(r, 1500));
+      const got = await cdp.evaluate(`(async () => {
+        const x = () => parseFloat(document.querySelector('.playhead').style.left);
+        const px = document.querySelectorAll('.ruler-cell')[1].getBoundingClientRect().width;
+        const before = x();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true }));
+        await new Promise((r) => setTimeout(r, 120));
+        return { cols: (x() - before) / px, tempo: document.getElementById('tempo').value };
+      })()`);
+      await cdp.evaluate(`document.getElementById('stop').click()`);
+      if (got.tempo !== '240') throw new Error(`undo should bring back 240 BPM, got ${got.tempo}`);
+      if (!(got.cols > -0.5 && got.cols < 3)) throw new Error(`the playhead jumped ${got.cols} columns on the undo`);
+    });
+
+    step('Track FX: the Delay send follows a tempo change while playing', async () => {
+      await fresh();
+      await loadSong('DelayTempo', songData({ tempo: 120 })); // no notes, so no per-note echo delays
+      await cdp.evaluate(`(() => {
+        window.__delays = [];
+        const real = BaseAudioContext.prototype.createDelay;
+        BaseAudioContext.prototype.createDelay = function (max) { const d = real.call(this, max); if (max === 1) window.__delays.push(d); return d; };
+        document.getElementById('play').click();
+      })()`);
+      await waitFor(`document.body.classList.contains('playing')`, 8000);
+      const times = () => cdp.evaluate(`window.__delays.map((d) => d.delayTime.value)`);
+      const at120 = await times();
+      await cdp.evaluate(`(() => { const t = document.getElementById('tempo'); t.value = 60; t.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+      await new Promise((r) => setTimeout(r, 200));
+      const at60 = await times();
+      await cdp.evaluate(`document.getElementById('stop').click()`);
+      if (at120.length !== 1 || Math.abs(at120[0] - 0.375) > 1e-3 || Math.abs(at60[0] - 0.75) > 1e-3) {
+        throw new Error(`a dotted eighth is 0.375 s at 120 BPM and 0.75 s at 60, got ${JSON.stringify({ at120, at60 })}`);
+      }
+    });
+
+    step('Bend: the target travels with a note moved by arrow key or by drag', async () => {
+      await fresh();
+      const bent = (start) => note(start, 2, 440, { bend: 493.88 }); // A4 up a whole tone
+      await loadSong('BendMove', songData({ tracks: { lead: [bent(0), bent(8)], bass: [], rhythm: [] } }));
+      await activateByName('Lead');
+      const press = (key) => cdp.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true }))`);
+      const check = async (how, moved) => {
+        await new Promise((r) => setTimeout(r, 700));
+        const notes = (await savedNotes('lead')).sort((a, b) => a.start - b.start);
+        const semis = (n) => 12 * Math.log2(n.bend / n.freq);
+        const away = notes.filter((n) => Math.abs(n.freq - 440) > 1);
+        if (away.length !== moved) throw new Error(`${how}: expected ${moved} moved note(s), got ${JSON.stringify(notes)}`);
+        if (notes.length !== 2 || notes.some((n) => Math.abs(semis(n) - 2) > 0.02)) throw new Error(`${how}: every bend should still be 2 semitones, got ${JSON.stringify(notes.map(semis))}`);
+      };
+      const noteEl = (i) => `[...${trackRow('Lead')}.querySelectorAll('.lane .note')].sort((a, b) => parseFloat(a.style.left) - parseFloat(b.style.left))[${i}]`;
+      await cdp.evaluate(`document.querySelector('[data-tool="pen"]').click()`);
+      await cdp.evaluate(`${noteEl(0)}.click()`);
+      await press('ArrowUp');
+      await check('arrow key', 1);
+      await cdp.evaluate(`document.querySelector('[data-tool="grab"]').click()`);
+      await cdp.evaluate(`(() => {
+        const n = ${noteEl(1)}, r = n.getBoundingClientRect();
+        const at = (type, dy, t) => t.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, button: 0, clientX: r.left + 3, clientY: r.top + r.height / 2 + dy }));
+        at('pointerdown', 0, n); at('pointermove', -r.height, window); at('pointermove', -3 * r.height, window); at('pointerup', -3 * r.height, window);
+      })()`);
+      await check('drag', 2);
+      await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      await cdp.evaluate(`[0, 1].forEach((i) => ${noteEl('i')}.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true })))`);
+      await press('ArrowDown');
+      await check('arrow key on a group', 1); // the first is back on A4
+    });
+
+    step('Portamento: a glide over a scheduling boundary is one voice, and its target still sounds on its own', async () => {
+      await fresh();
+      // 2/4 at 300 BPM: a chunk is 32 eighths, 3.2 s. The target is on the edge.
+      await loadSong('PortaEdge', songData({
+        tempo: 300, cols: 64, timeSig: { num: 2, den: 4 },
+        tracks: { lead: [note(28, 4, 220, { porta: true }), note(32, 4, 330), note(40, 2, 440)], bass: [], rhythm: [] },
+      }));
+      await cdp.evaluate(`(() => {
+        window.__sq = 0;
+        const real = OscillatorNode.prototype.start;
+        OscillatorNode.prototype.start = function (t) { if (this.type === 'square') window.__sq++; return real.call(this, t); };
+      })()`);
+      const voices = async (ms) => {
+        await cdp.evaluate(`window.__sq = 0; document.getElementById('play').click()`);
+        await waitFor(`document.body.classList.contains('playing')`, 8000);
+        await new Promise((r) => setTimeout(r, ms));
+        const n = await cdp.evaluate(`window.__sq`);
+        await cdp.evaluate(`document.getElementById('stop').click()`);
+        return n;
+      };
+      const whole = await voices(3400);
+      if (whole !== 2) throw new Error(`the glide and the note after it are 2 voices, got ${whole}`);
+      // Started on the target itself, nothing glides into it: it must sound.
+      await cdp.evaluate(`(() => {
+        const cell = document.querySelectorAll('.ruler-cell')[32], r = cell.getBoundingClientRect();
+        const at = (type, t) => t.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 5, button: 0, clientX: r.left, clientY: r.top + 2 }));
+        at('pointerdown', cell); at('pointerup', window);
+      })()`);
+      const fromTarget = await voices(300);
+      if (fromTarget !== 2) throw new Error(`playing from the target should sound it and the note after, got ${fromTarget} voices`);
+    });
+
+    step('Song I/O: broken values in a file are dropped or held to range, and nothing leaks from the song before', async () => {
+      await fresh();
+      await loadSong('Waltz', songData({ timeSig: { num: 3, den: 4 }, cols: 30, masterVol: 0.9 }));
+      await loadSong('Broken', songData({
+        tracks: {
+          lead: [note(0, 1, 440, { vel: 50, pan: 'x', bend: 'up', arp: 'maj' }), { start: 1, len: 1 }, { start: 'two', len: 1, freq: 440 }, note(3, 0, 440), null],
+          bass: [{ start: 'x', len: -4, notes: [note(2, 1, 220)] }],
+          rhythm: [{ start: 0, type: 'kick' }, { start: 1, type: 'gong' }, { type: 'snare' }],
+        },
+        automation: { lead: { gain: [{ col: 0, value: 1000 }, { col: 8, value: -3 }] } },
+      }));
+      await new Promise((r) => setTimeout(r, 700));
+      const d = await draft();
+      const lead = await savedNotes('lead');
+      if (lead.length !== 1) throw new Error(`only the first Lead note is playable, got ${JSON.stringify(lead)}`);
+      const n = lead[0];
+      if (n.vel !== 1 || n.pan != null || n.bend != null || n.arp != null) throw new Error(`its bad values should fall back to defaults: ${JSON.stringify(n)}`);
+      if ((await savedNotes('bass')).length !== 1) throw new Error(`a clip with a broken window should open to the whole track: ${JSON.stringify(d.tracks.bass)}`);
+      const hits = (await savedNotes('rhythm')).map((h) => h.type + h.start).join();
+      if (hits !== 'kick0,hihat1') throw new Error(`an unknown piece plays as a hi-hat and a hit without a place is dropped, got ${hits}`);
+      const curve = d.automation.lead.gain.map((p) => p.value).join();
+      if (curve !== '2,0') throw new Error(`automation should be held to the lane's range, got ${curve}`);
+      if (d.timeSig.num !== 4 || d.masterVol !== 0.45) throw new Error(`a file without a meter or master level gets the defaults, not the last song's: ${JSON.stringify([d.timeSig, d.masterVol])}`);
+    });
+
+    step('Song I/O: a file holding only null is refused with a message', async () => {
+      await fresh();
+      await catchAlerts();
+      await pickFile('load-file-input', 'nothing.json', 'null');
+      const alerts = await cdp.evaluate(`window.__alerts`);
+      if (alerts.length !== 1 || !/wrong format/.test(alerts[0])) throw new Error(`expected the wrong-format message, got ${JSON.stringify(alerts)}`);
+    });
+
+    step('Export code: pan on a note and on a hit is in the code', async () => {
+      await fresh();
+      await loadSong('PanCode', songData({ tracks: { lead: [note(0, 1, 440, { pan: -0.5 })], bass: [], rhythm: [{ start: 0, type: 'kick', pan: 0.25 }] } }));
+      await cdp.evaluate(`(() => { document.querySelector('#file-menu-toggle').click(); document.getElementById('export').click(); })()`);
+      await waitFor(`document.getElementById('exportBox').style.display === 'block'`);
+      const code = await cdp.evaluate(`document.getElementById('exportBox').value`);
+      if (!/\{ f: 440,[^}]*pan: -0\.5/.test(code) || !/\{ type: 'kick',[^}]*pan: 0\.25/.test(code)) throw new Error(`pan is missing from the code: ${code.slice(0, 600)}`);
+    });
+
+    step('Service worker: an update deletes this app\'s old caches and nobody else\'s', async () => {
+      // GitHub Pages serves every project of an account from one origin, and
+      // caches belong to the origin.
+      const src = fs.readFileSync(path.join(__dirname, 'sw.js'), 'utf8');
+      const current = src.match(/const CACHE_NAME = '([^']+)'/)[1];
+      const on = {}, deleted = [];
+      const caches = { keys: async () => ['music-studio-v1', current, 'other-game-v3'], delete: async (k) => { deleted.push(k); } };
+      const self = { addEventListener: (type, fn) => { on[type] = fn; }, clients: { claim: async () => {} }, location: { origin: 'x' } };
+      new Function('self', 'caches', src)(self, caches);
+      let done;
+      on.activate({ waitUntil: (p) => { done = p; } });
+      await done;
+      if (deleted.join() !== 'music-studio-v1') throw new Error(`only music-studio-v1 should go, deleted ${JSON.stringify(deleted)}`);
     });
 
     for (const s of steps) await s();

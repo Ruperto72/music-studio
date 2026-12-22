@@ -1883,8 +1883,9 @@ import { TEMPO_BPM } from './js/song-data.js';
 // Web App Manifest spec has no such member and inventing one would be a field
 // nothing reads. Wiring any of them to this string would tie a release number
 // to a schedule that is not a release schedule.
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.7.3';
 
+const DEFAULT_MASTER_VOL = 0.45;
 // ---- Song length in columns (eighth-notes), derived from the loaded song. ----
 let COLS = 64;
 const MAX_COLS = 576; // 72 bars in 4/4 — read it through maxCols(), which makes it whole bars in the current meter
@@ -3200,6 +3201,14 @@ function announce(message) {
   announceEl.textContent = message;
 }
 const freqToMidi  = (f) => Math.round(12 * Math.log2(f / 440) + 69);
+// Moves a note to another pitch. The one place that does: a bend is stored as an
+// absolute target frequency, so it has to travel with the note or the note
+// would bend to where it used to be. `from` is what the note was before the
+// gesture, for a drag that re-pitches the same note over and over.
+function setNoteMidi(note, midi, from = { freq: note.freq, bend: note.bend }) {
+  note.freq = round2(midiToFreq(midi));
+  if (from.bend) note.bend = round2(from.bend * (note.freq / from.freq));
+}
 const round2 = (n) => Math.round(n * 100) / 100;
 const round4 = (n) => Math.round(n * 1e4) / 1e4; // note lengths can be triplet fractions (e.g. 0.3333)
 const EPS = 1e-4;                                 // tolerance when comparing fractional grid positions
@@ -3516,6 +3525,32 @@ function toClips(stored) {
   if (stored.length && stored.every(isClip)) return stored;
   return [makeClip(stored.filter(n => n && typeof n === 'object'))];
 }
+// What a file may hold, made safe to edit and play. A note or hit with no usable
+// place, length or pitch is dropped; an optional value of the wrong type goes
+// back to its default. Valid items are left exactly as they were.
+function cleanItem(it, rhythm) {
+  const num = Number.isFinite;
+  if (!it || typeof it !== 'object' || !num(it.start)) return false;
+  if (rhythm) {
+    if (!RHYTHM_ROWS.includes(it.type)) it.type = 'hihat'; // what an unknown piece has always played as
+  } else {
+    if (!num(it.len) || it.len <= 0 || !num(it.freq) || it.freq <= 0) return false;
+    if (it.bend != null && !(num(it.bend) && it.bend > 0)) it.bend = null;
+    if (it.duty != null && !(num(it.duty) && it.duty > 0 && it.duty < 1)) it.duty = null;
+    if (it.arp != null && !(Array.isArray(it.arp) && it.arp.every(num))) it.arp = null;
+  }
+  if (it.vel != null) { if (!num(it.vel)) delete it.vel; else if (it.vel < 0 || it.vel > 1) it.vel = clampNum(it.vel, 0, 1); }
+  if (it.pan != null && !num(it.pan)) delete it.pan;
+  return true;
+}
+function cleanClips(clips, rhythm) {
+  for (const c of clips) {
+    if (!Number.isFinite(c.start)) c.start = 0;
+    if (c.len != null && !(Number.isFinite(c.len) && c.len > 0)) c.len = null;
+    c.notes = c.notes.filter((it) => cleanItem(it, rhythm));
+  }
+  return clips;
+}
 const clipsOf = (track) => state.tracks[track] || (state.tracks[track] = [makeClip()]);
 // A null `len` means "unbounded", which is what a clip covering a whole track
 // has until trimming gives it a real edge — so it ends where the song does.
@@ -3690,7 +3725,7 @@ const state = {
   tempo: 120,
   songName: 'Untitled Song', // current project's display name — not song "content", so it's
                              // not part of undo history (see snapshotSong())
-  masterVol: 0.45,           // the master bus's level — saved with the song, applied by Export WAV too
+  masterVol: DEFAULT_MASTER_VOL,           // the master bus's level — saved with the song, applied by Export WAV too
   kit: {},                   // rhythm track id -> drum kit id; absent = DEFAULT_KIT (see DRUM_KITS)
   activeTrack: BOOT.trackList[0].id, // the Lead track — the first thing you'd write
   // Which track the computer keyboard plays into, and whether the metronome
@@ -3817,7 +3852,7 @@ function applySavedMix(data) {
         if (!Array.isArray(pts)) continue;
         const clean = pts
           .filter(p => p && typeof p.col === 'number' && typeof p.value === 'number')
-          .map(p => ({ col: Math.max(0, p.col), value: p.value }))
+          .map(p => ({ col: Math.max(0, p.col), value: clampNum(p.value, AUTOMATION_RANGE[param].min, AUTOMATION_RANGE[param].max) }))
           .sort((a, b) => a.col - b.col);
         if (clean.length) { state.automation[ch] = state.automation[ch] || {}; state.automation[ch][param] = clean; }
       }
@@ -4021,7 +4056,7 @@ function restoreTrackList(data) {
     // toClips() takes both shapes: a v3 file already holds clips, a v2 file
     // holds a flat note list and becomes one clip at the origin — which is
     // why an older song loads and behaves exactly as it did.
-    tracks[t.id] = toClips(src[t.id]);
+    tracks[t.id] = cleanClips(toClips(src[t.id]), t.kind === 'rhythm');
     gains[t.id] = 0.9; waveform[t.id] = t.kind === 'rhythm' ? 'kit' : 'square'; pan[t.id] = 0; mute[t.id] = false; solo[t.id] = false;
   }
   adoptClipSources(tracks); // before the ids are in play — see newClipSource()
@@ -4165,8 +4200,6 @@ function restoreSnapshot(s) {
     applyGains(); applyPan(); applyFxSend(); applyTrackComp(); applyTrackCrush(); applyTrackTremolo(); applyTrackEq(); applyTrackFormant();
   }
   dropStaleRecTrack();
-  state.tempo = clampTempo(data.tempo);
-  tempoInput.value = state.tempo;
   if (Array.isArray(data.markers)) state.markers = data.markers;
   if (data.timeSig) { restoreTimeSig(data); syncTimeSigUI(); }
   if (typeof data.cols === 'number' && data.cols >= 8) {
@@ -4178,6 +4211,7 @@ function restoreSnapshot(s) {
     visualPlayhead = state.playhead;
     updateLengthUI();
   }
+  setTempo(data.tempo); // after the length: while playing, it restarts the transport where it is
   state.selected = null;
   state.multiSelected.clear();
   render();
@@ -5169,7 +5203,9 @@ function duplicateTrack(track) {
 // Mirrors addTrack() for a new rhythm-kind track (same fixed ten pieces as
 // every other rhythm track; its kit sound is its own, defaulting to DEFAULT_KIT). Pushed to the very end so all rhythm tracks stay
 // grouped after every tonal one.
-function addRhythmTrack() {
+// Adds the track to the list and its settings, and nothing else: the MIDI
+// import needs one without the activate/render that a click wants.
+function newRhythmTrack() {
   const id = nextTrackId();
   const rhythmCount = state.trackList.filter(t => t.kind === 'rhythm').length;
   const desc = { id, name: 'Rhythm ' + (rhythmCount + 1), color: RHYTHM_PALETTE[rhythmCount % RHYTHM_PALETTE.length], kind: 'rhythm' };
@@ -5177,6 +5213,10 @@ function addRhythmTrack() {
   setTrackNotes(id, []);
   state.gains[id] = 0.9; state.waveform[id] = 'kit'; state.pan[id] = 0; state.mute[id] = false; state.solo[id] = false;
   refreshTrackArrays();
+  return id;
+}
+function addRhythmTrack() {
+  const id = newRhythmTrack();
   ensureChannelNodes(id);
   activateTrack(id);
   render(); autosave();
@@ -8256,7 +8296,7 @@ function nudgeSelection(dCol, dRow) {
       const midis    = sel.map(n => freqToMidi(n.freq));
       const dc = Math.max(-minStart, Math.min(COLS - maxEnd, dCol));
       const dr = Math.max(MIDI_MIN - Math.min(...midis), Math.min(MIDI_MAX - Math.max(...midis), dRow));
-      sel.forEach((n, i) => { n.start = quant(n.start + dc); if (dr) n.freq = round2(midiToFreq(midis[i] + dr)); });
+      sel.forEach((n, i) => { n.start = quant(n.start + dc); if (dr) setNoteMidi(n, midis[i] + dr); });
       const selSet = state.multiSelected;
       let rest = notes.filter(n => !selSet.has(n));
       for (const n of sel) rest = rest.filter(o => !notesConflict(o, n));
@@ -8283,7 +8323,7 @@ function nudgeSelection(dCol, dRow) {
   note.start = quant(Math.max(0, Math.min(COLS - note.len, note.start + dCol)));
   if (dRow) {
     const midi = Math.max(MIDI_MIN, Math.min(MIDI_MAX, freqToMidi(note.freq) + dRow));
-    note.freq = round2(midiToFreq(midi));
+    setNoteMidi(note, midi);
   }
   setTrackNotes(track, [...clearOverlaps(rest, note), note]);
   render();
@@ -8393,7 +8433,7 @@ function startMoveNote(e, track, idx) {
   const notes = trackNotes(track);
   const note = notes[idx];
   const group = (state.multiSelected.size > 1 && state.multiSelected.has(note)) ? [...state.multiSelected] : [note];
-  const startPositions = group.map(n => ({ n, start: n.start, midi: freqToMidi(n.freq) }));
+  const startPositions = group.map(n => ({ n, start: n.start, midi: freqToMidi(n.freq), from: { freq: n.freq, bend: n.bend } }));
   const minStart = Math.min(...startPositions.map(p => p.start));
   const maxEnd   = Math.max(...startPositions.map(p => p.start + p.n.len));
   const minMidi  = Math.min(...startPositions.map(p => p.midi));
@@ -8410,14 +8450,14 @@ function startMoveNote(e, track, idx) {
     const stepped = snapDelta(dx / colPx);
     const deltaCols = Math.max(-minStart, Math.min(COLS - maxEnd, stepped));
     const pitchRowDelta = Math.max(maxMidi - MIDI_MAX, Math.min(minMidi - MIDI_MIN, Math.round(dy / ROW_H)));
-    for (const { n, start, midi } of startPositions) {
+    for (const { n, start, midi, from } of startPositions) {
       n.start = quant(start + deltaCols);
       // Keep-to-scale corrects a single dragged note, but leaves a group's
       // pitches alone: snapping each member independently would pull two of
       // them onto the same row, so a chord dragged up the lane would quietly
       // lose a voice. Moving several notes at once means moving *that shape*.
       const landed = midi - pitchRowDelta;
-      n.freq = round2(midiToFreq(startPositions.length === 1 ? snapToScale(landed) : landed));
+      setNoteMidi(n, startPositions.length === 1 ? snapToScale(landed) : landed, from);
     }
     scheduleRender();
   }
@@ -9359,12 +9399,14 @@ tempoInput.value = state.tempo;
 // obvious way to use Tap, so it is the case that has to work: read where the
 // transport is at the old tempo, then restart from exactly there at the new
 // one, taking back what was scheduled at the old tempo the way a seek does.
+const echoTime = () => (60 / state.tempo / 2) * 1.5; // a dotted eighth: the Delay send's and the per-note echo's
 function setTempo(bpm) {
   const next = clampTempo(bpm);
   tempoInput.value = next;
   if (next === state.tempo) return;
   const col = playing && ctx ? ctxTimeToCol(ctx.currentTime) : null;
   state.tempo = next;
+  if (fxDelay) fxDelay.delayTime.value = echoTime();
   if (col != null) {
     cancelScheduledVoices();
     startPlaybackFrom(Math.max(0, Math.min(COLS - MICRO, quant(col))));
@@ -9652,7 +9694,7 @@ function createNewSong(withStarterTracks, name) {
   applyPan();
   state.tempo = 120;
   tempoInput.value = state.tempo;
-  state.masterVol = 0.45;
+  state.masterVol = DEFAULT_MASTER_VOL;
   syncMasterVolUI();
   if (masterGain) masterGain.gain.value = state.masterVol;
   applyGains();
@@ -10174,6 +10216,10 @@ function applySongData(data, name) {
   updateSongNameUI();
   state.tempo = clampTempo(typeof data.tempo === 'number' ? data.tempo : TEMPO_BPM);
   tempoInput.value = state.tempo;
+  // The loaders below only set what the file holds, so start from the defaults
+  // or a file without them takes over the last song's.
+  state.timeSig = { ...DEFAULT_TS };
+  state.masterVol = DEFAULT_MASTER_VOL;
   restoreTimeSig(data);
   restoreKey(data);
   restoreTrackList(data);
@@ -10215,7 +10261,7 @@ async function loadSongFile(file) {
   catch (err) { alert('Could not read the file: ' + err.message); return; }
   // Fall back to the filename (minus extension) if the file predates songName.
   const fallbackName = file.name.replace(/\.json$/i, '');
-  if (!applySongData(data, data.songName ? undefined : fallbackName)) alert('The file has the wrong format: it holds no track with notes or hits.');
+  if (!applySongData(data, data && data.songName ? undefined : fallbackName)) alert('The file has the wrong format: it holds no track with notes or hits.');
   else savedSlot = null;
 }
 loadInput.addEventListener('change', async () => {
@@ -10423,6 +10469,10 @@ function importMidiIntoSong(buffer) {
   let maxCol = 0;
   const newTonalTracks = []; // { name, notes }
   let importedRhythmHits = [];
+  // Past the longest song an item would be in the file but outside the grid,
+  // the loop and every editing path. Left out instead, and said.
+  const limit = maxCols();
+  let leftOut = 0;
 
   for (const track of parsed.tracks) {
     // "channel:note" -> the note-ons still waiting for their note-off, oldest
@@ -10445,7 +10495,8 @@ function importMidiIntoSong(buffer) {
         const startTick = on.tick;
         const vel = midiVelToVel(on.velocity);
         const startCol = quant(startTick / ticksPerEighth);
-        const endCol = quant(e.tick / ticksPerEighth);
+        if (startCol >= limit) { leftOut++; continue; }
+        const endCol = Math.min(limit, quant(e.tick / ticksPerEighth));
         const lenCol = Math.max(MICRO, endCol - startCol);
         if (e.channel === 9) {
           hits.push({ start: startCol, type: GM_DRUM_REVERSE[e.note] || 'hihat', ...(vel < 1 ? { vel } : {}) });
@@ -10500,8 +10551,10 @@ function importMidiIntoSong(buffer) {
   // All channel-9 hits from the whole file are merged into the first rhythm
   // track — there's no standard way to tell "which drum track" a GM channel-9
   // event came from beyond the source MIDI track, which this doesn't track.
-  const rhythmTargetId = (state.trackList.find(t => t.kind === 'rhythm') || {}).id;
-  if (rhythmTargetId && importedRhythmHits.length) {
+  if (importedRhythmHits.length) {
+    const kit = state.trackList.find(t => t.kind === 'rhythm');
+    const rhythmTargetId = kit ? kit.id : newRhythmTrack();
+    if (!lastNewId) lastNewId = rhythmTargetId; // drums only: show where they went
     // Through hitsConflict(), newest wins: importing the same file twice, GM 35
     // and 36 (both kick) on one tick, or a flam that quantises onto one column
     // stacked identical hits that played at double level and drew as one.
@@ -10512,8 +10565,7 @@ function importMidiIntoSong(buffer) {
   refreshTrackArrays();
   for (const t of state.trackList) ensureChannelNodes(t.id);
   if (importedBpm !== state.tempo && confirm(`This MIDI file's tempo is ${importedBpm} BPM (song is currently ${state.tempo} BPM). Use the file's tempo?`)) {
-    state.tempo = clampTempo(importedBpm);
-    tempoInput.value = state.tempo;
+    setTempo(importedBpm);
   }
   const neededBar = Math.ceil(maxCol / eighthsPerBar()) * eighthsPerBar();
   if (neededBar > COLS) COLS = clampCols(neededBar);
@@ -10521,6 +10573,7 @@ function importMidiIntoSong(buffer) {
   updateLengthUI();
   render();
   autosave();
+  if (leftOut) alert(`A song can be at most ${maxBars()} bars, so ${leftOut} note${leftOut === 1 ? '' : 's'} after that ${leftOut === 1 ? 'was' : 'were'} left out.`);
 }
 document.getElementById('import-midi').addEventListener('click', () => document.getElementById('import-midi-input').click());
 // Connecting is an explicit action, not something the page does on load: the
@@ -11836,7 +11889,7 @@ function applyMasterCrush(amount) {
 function createGlobalFxBuses() {
   fxDelayBus = ctx.createGain();
   fxDelay = ctx.createDelay(1.0);
-  fxDelay.delayTime.value = (60 / state.tempo / 2) * 1.5; // same dotted-eighth feel as the per-note echo bus
+  fxDelay.delayTime.value = echoTime(); // setTempo() keeps it there
   fxDelayFeedback = ctx.createGain(); fxDelayFeedback.gain.value = 0.35;
   fxDelayWet = ctx.createGain(); fxDelayWet.gain.value = 1; // the per-track send gain is the level control now
   fxDelayBus.connect(fxDelay);
@@ -12538,7 +12591,7 @@ function ensureDelay(destGain) {
     d = { delay };
     chanDelays.set(destGain, d);
   }
-  d.delay.delayTime.value = (60 / state.tempo / 2) * 1.5;
+  d.delay.delayTime.value = echoTime();
   return voiceIn ? sendTap(voiceIn, 'delay', d.delay) : d.delay;
 }
 // One reverb bus per channel, using a synthesized impulse response (no audio
@@ -13695,7 +13748,12 @@ function swingOffsetCols(col) {
   if (Math.abs(withinPair - 1) > EPS) return 0;
   return (amt / 100) * (1 / 3);
 }
-function scheduleTrackNotes(notes, startAt, eighthSec, fromCol, toCol, oscType, destGain, voice) {
+// [runFrom, runTo) is the stretch played in one go, of which [fromCol, toCol)
+// is this chunk. Glides are paired over the whole stretch, so one that crosses
+// a chunk boundary is a single voice, as in the one-chunk export, and the next
+// chunk knows its target is already sounding. Outside the stretch nothing
+// pairs: a target you start on, or loop back to, has to sound by itself.
+function scheduleTrackNotes(notes, startAt, eighthSec, fromCol, toCol, oscType, destGain, voice, runFrom = fromCol, runTo = toCol) {
   const sorted = [...notes].sort((a, b) => a.start - b.start);
   // A portamento note glides into the note starting exactly where it ends, and
   // that note is *not* retriggered — the two share one continuous oscillator.
@@ -13719,19 +13777,18 @@ function scheduleTrackNotes(notes, startAt, eighthSec, fromCol, toCol, oscType, 
   };
   for (const n of sorted) {
     if (consumed.has(n)) continue;
-    if (n.start < fromCol || n.start >= toCol) continue;
+    if (n.start < runFrom || n.start >= toCol) continue;
+    const mine = n.start >= fromCol; // otherwise an earlier chunk's: only its pairing matters here
     const at = startAt + (n.start - fromCol + swingOffsetCols(n.start)) * eighthSec;
     if (n.porta) {
-      // A target past this chunk's end is left alone — it gets scheduled
-      // normally by the next chunk, same as before.
       const next = glideTarget(n);
-      if (next && next.start < toCol) {
+      if (next && next.start < runTo) {
         consumed.add(next);
-        schedulePortamentoTone(n, next, at, n.len * eighthSec, next.len * eighthSec, oscType, destGain, voice);
+        if (mine) schedulePortamentoTone(n, next, at, n.len * eighthSec, next.len * eighthSec, oscType, destGain, voice);
         continue;
       }
     }
-    scheduleTone(n, at, n.len * eighthSec, oscType, destGain, voice);
+    if (mine) scheduleTone(n, at, n.len * eighthSec, oscType, destGain, voice);
   }
 }
 // ---------- Metronome ----------
@@ -13779,7 +13836,7 @@ function scheduleMetronomeForChunk(startAt, eighthSec, fromCol, toCol) {
     scheduleClick(startAt + (col - fromCol) * eighthSec, Math.abs(col % bar) < 1e-6);
   }
 }
-function playOnce(startAt, eighthSec, fromCol, toCol) {
+function playOnce(startAt, eighthSec, fromCol, toCol, runFrom = fromCol, runTo = toCol) {
   // Live, a muted track is scheduled too and its channel gain (applyGains())
   // keeps it quiet: skipping it here meant that unmuting it, or releasing
   // another track's Solo, gave silence until the next chunk, up to 8 bars on.
@@ -13787,7 +13844,7 @@ function playOnce(startAt, eighthSec, fromCol, toCol) {
   const skip = (id) => !chanGain[id] || (renderingWav && !audible(id));
   for (const id of PITCH_TRACKS) {
     if (skip(id)) continue;
-    scheduleTrackNotes(trackNotes(id), startAt, eighthSec, fromCol, toCol, state.waveform[id] || 'square', chanVoiceIn[id] || chanGain[id], getTrackVoice(id));
+    scheduleTrackNotes(trackNotes(id), startAt, eighthSec, fromCol, toCol, state.waveform[id] || 'square', chanVoiceIn[id] || chanGain[id], getTrackVoice(id), runFrom, runTo);
   }
   for (const id of RHYTHM_TRACK_IDS) {
     if (skip(id)) continue;
@@ -13829,6 +13886,7 @@ function startPlaybackFrom(col, at = 0) {
   playing = true;
   prevPlayStartCtxTime = null;
   let firstChunk = true;
+  let runFrom = col; // where this lap started — see scheduleTrackNotes()
   clearTimeout(loopTimer);
   function loop(fromCol, startAt) {
     if (!playing) return;
@@ -13839,7 +13897,7 @@ function startPlaybackFrom(col, at = 0) {
     scheduleAutomationForChunk(startAt, eighthSec, fromCol, toCol);
     scheduleDucking(startAt, eighthSec, fromCol, toCol);
     scheduleMetronomeForChunk(startAt, eighthSec, fromCol, toCol);
-    playOnce(startAt, eighthSec, fromCol, toCol);
+    playOnce(startAt, eighthSec, fromCol, toCol, runFrom, loopEnd);
     if (!firstChunk) { prevPlayStartCtxTime = playStartCtxTime; prevPlayStartCol = playStartCol; }
     firstChunk = false;
     playStartCtxTime = startAt;
@@ -13850,7 +13908,7 @@ function startPlaybackFrom(col, at = 0) {
     const delayMs = Math.max(0, (chunkEndAt - SCHEDULE_AHEAD_SEC - ctx.currentTime) * 1000);
     loopTimer = setTimeout(() => {
       if (toCol < loopEnd) loop(toCol, chunkEndAt);
-      else if (looping) loop(state.loopStart, chunkEndAt);
+      else if (looping) { runFrom = state.loopStart; loop(runFrom, chunkEndAt); }
       else {
         playing = false;
         // The song ran out under a recording: end the pass the way Stop would,
@@ -14448,10 +14506,7 @@ function moveNotesTo(track, items, targetFor) {
   }
   return applyItemEdit(track, items, (it) => {
     const before = it.freq;
-    it.freq = round2(midiToFreq(byItem.get(it)));
-    // A bend is stored as an absolute target frequency, so it has to travel
-    // with the note or a transposed note would bend to where it used to be.
-    if (it.bend) it.bend = round2(it.bend * (it.freq / before));
+    setNoteMidi(it, byItem.get(it));
     return it.freq !== before;
   });
 }
@@ -14817,7 +14872,7 @@ loopBtn.addEventListener('click', () => {
 
 // ---------- Export ----------
 function formatSeqLine(entry, isRhythm) {
-  if (isRhythm) return `{ type: '${entry.type}', d: ${entry.d}${entry.vel != null ? `, vel: ${entry.vel}` : ''} }`;
+  if (isRhythm) return `{ type: '${entry.type}', d: ${entry.d}${entry.vel != null ? `, vel: ${entry.vel}` : ''}${entry.pan ? `, pan: ${entry.pan}` : ''} }`;
   const parts = [`f: ${entry.f}`, `d: ${entry.d}`];
   if (entry.vel != null) parts.push(`vel: ${entry.vel}`);
   if (entry.bend) parts.push(`bend: ${entry.bend}`);
@@ -14830,6 +14885,7 @@ function formatSeqLine(entry, isRhythm) {
   if (entry.echo) parts.push(`echo: true`);
   if (entry.chorus) parts.push(`chorus: true`);
   if (entry.reverb) parts.push(`reverb: true`);
+  if (entry.pan) parts.push(`pan: ${entry.pan}`);
   return `{ ${parts.join(', ')} }`;
 }
 // Multi-line note/hit array literal indented under `indent` spaces.
