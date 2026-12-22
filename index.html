@@ -1883,11 +1883,11 @@ import { TEMPO_BPM } from './js/song-data.js';
 // Web App Manifest spec has no such member and inventing one would be a field
 // nothing reads. Wiring any of them to this string would tie a release number
 // to a schedule that is not a release schedule.
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.7.2';
 
 // ---- Song length in columns (eighth-notes), derived from the loaded song. ----
 let COLS = 64;
-const MAX_COLS = 576; // up to 72 bars in 4/4 — the allowed song-length range
+const MAX_COLS = 576; // 72 bars in 4/4 — read it through maxCols(), which makes it whole bars in the current meter
 // The tempo range the field declares. Every assignment to state.tempo goes
 // through clampTempo() — the field, Tap, a loaded song, a MIDI import, an undo
 // — so a song file saying 1000 cannot reach the scheduler as it was.
@@ -3273,8 +3273,14 @@ function fromColumnHits(hits) {
   return out;
 }
 
+// The length ceiling in the current meter, always whole bars: 576 eighths is not
+// a whole number of 7/8 or 5/4 bars, and a song clamped to it was stuck there,
+// since shiftTime() only moves by whole bars. Rounded *up*, so changing the
+// meter of a full-length song never leaves its last notes outside it.
+const maxCols = () => { const bar = eighthsPerBar(); return Math.ceil(MAX_COLS / bar) * bar; };
+const maxBars = () => maxCols() / eighthsPerBar();
 // Round to a whole bar in the current meter, clamped to the allowed range.
-const clampCols = (c) => { const bar = eighthsPerBar(); return Math.max(bar, Math.min(MAX_COLS, Math.round(c / bar) * bar)); };
+const clampCols = (c) => { const bar = eighthsPerBar(); return Math.max(bar, Math.min(maxCols(), Math.round(c / bar) * bar)); };
 
 // Song length to use when a saved draft/file predates the explicit `cols` field:
 // round the last note/hit end up to a whole bar (min 1 bar) in the current meter.
@@ -3296,7 +3302,10 @@ function colsFromSaved(data, tracks) {
   // Clamp to the allowed range so a corrupt/hand-edited file with a huge `cols`
   // can't build a giant grid and hang the browser.
   const raw = (typeof data.cols === 'number' && data.cols >= 8) ? data.cols : derivedColsFromTracks(tracks);
-  return clampCols(raw);
+  // Up to whole bars, as a meter change does: files saved at 576 in 7/8 exist,
+  // and rounding those to the nearest bar would hide their last eighths.
+  const bar = eighthsPerBar();
+  return clampCols(Math.ceil(raw / bar - EPS) * bar);
 }
 
 // ---------- Autosave (localStorage) ----------
@@ -9748,14 +9757,14 @@ function trimCopiesAgainst(rest, copies) {
 // Length control, the meter change, clampCols()), and a length that is not
 // one reloads rounded, dropping the music in the last part-bar. Returns false
 // (and changes nothing) for a delta that is not whole bars, or one that would
-// leave `maxCols` or go under one bar. `maxCols` is moveSpan()'s: its copy is
+// pass `limit` or go under one bar. `limit` is moveSpan()'s: its copy is
 // in the song for an instant before the original comes out.
-function shiftTime(at, delta, maxCols = MAX_COLS) {
+function shiftTime(at, delta, limit = maxCols()) {
   if (!delta) return true;
   const bar = eighthsPerBar();
   if (Math.abs(delta / bar - Math.round(delta / bar)) > EPS) return false;
   const newCols = COLS + delta;
-  if (newCols > maxCols || newCols < bar) return false;
+  if (newCols > limit || newCols < bar) return false;
   const cut = delta < 0 ? -delta : 0;
   const mapStart = (c) => (c < at ? c : delta > 0 ? c + delta : c < at + cut ? at : c - cut);
   const mapEnd = (c) => (c <= at ? c : delta > 0 ? c + delta : c <= at + cut ? at : c - cut);
@@ -9866,7 +9875,7 @@ function songSections() {
 // opened at `dest`. Nothing is overwritten: everything from `dest` on moves
 // later by the section's length, which is what "put another chorus here"
 // means. `dest` may be anywhere, including inside the section itself.
-function duplicateSpan(start, end, dest, maxCols = MAX_COLS) {
+function duplicateSpan(start, end, dest, limit = maxCols()) {
   const len = end - start;
   if (len <= 0) return false;
   // Copied *before* time moves, at the positions they will have in the gap:
@@ -9948,7 +9957,7 @@ function duplicateSpan(start, end, dest, maxCols = MAX_COLS) {
       for (const it of clip.notes) if (typeof it.len === 'number' && it.start < dest && it.start + it.len > dest) ringing.push([it, it.len]);
     }
   }
-  if (!shiftTime(dest, len, maxCols)) return false;
+  if (!shiftTime(dest, len, limit)) return false;
   for (const [it, l] of ringing) it.len = l;
   for (const [track, { items: list, windows }] of copies) {
     if (list) {
@@ -10044,7 +10053,7 @@ function moveSpan(start, end, dest) {
   if (len <= 0 || (dest > start && dest < end)) return null;
   if (dest === start || dest === end) return start;
   const lifted = liftHiddenOutside(start, end);
-  if (!duplicateSpan(start, end, dest, MAX_COLS + len)) { restoreLifted(lifted); return null; }
+  if (!duplicateSpan(start, end, dest, maxCols() + len)) { restoreLifted(lifted); return null; }
   shiftTime(dest < start ? start + len : start, -len);
   restoreLifted(lifted);
   return dest < start ? dest : dest - len;
@@ -10066,8 +10075,8 @@ document.getElementById('repeat-loop').addEventListener('click', () => {
   const destStart = end, destEnd = end + len;
   const epb = eighthsPerBar();
   const neededCols = Math.ceil(destEnd / epb) * epb;
-  if (neededCols > MAX_COLS) {
-    alert(`Can't repeat — that would exceed the maximum song length of ${Math.round(MAX_COLS / epb)} bars.`);
+  if (neededCols > maxCols()) {
+    alert(`Can't repeat — that would exceed the maximum song length of ${maxBars()} bars.`);
     return;
   }
   if (neededCols > COLS) setCols(neededCols);
@@ -11565,11 +11574,11 @@ function refreshArrangeDialog() {
     };
     const len = sec.end - sec.start;
     btn('Duplicate', 'Play it twice: a copy goes straight after it, and everything later moves on', () => {
-      if (!duplicateSpan(sec.start, sec.end, sec.end)) { arrangeSay(`No room: the song can be at most ${Math.round(MAX_COLS / eighthsPerBar())} bars.`); return; }
+      if (!duplicateSpan(sec.start, sec.end, sec.end)) { arrangeSay(`No room: the song can be at most ${maxBars()} bars.`); return; }
       arrangeDone(`Duplicated ${sec.name}`);
     });
     btn('Copy to end', 'Append a copy after the last bar of the song', () => {
-      if (!duplicateSpan(sec.start, sec.end, COLS)) { arrangeSay(`No room: the song can be at most ${Math.round(MAX_COLS / eighthsPerBar())} bars.`); return; }
+      if (!duplicateSpan(sec.start, sec.end, COLS)) { arrangeSay(`No room: the song can be at most ${maxBars()} bars.`); return; }
       arrangeDone(`Copied ${sec.name} to the end`);
     });
     btn('Delete', 'Remove the section and close the gap', () => {
@@ -11660,7 +11669,7 @@ document.getElementById('arrange-btn').addEventListener('click', () => {
 document.getElementById('arrange-close').addEventListener('click', () => arrangeDialog.close());
 document.getElementById('arrange-insert').addEventListener('click', () => {
   const { at, bar, count, len } = arrangeBars();
-  if (!shiftTime(at, len)) { arrangeSay(`No room: the song can be at most ${Math.round(MAX_COLS / eighthsPerBar())} bars.`); return; }
+  if (!shiftTime(at, len)) { arrangeSay(`No room: the song can be at most ${maxBars()} bars.`); return; }
   state.playhead = visualPlayhead = Math.min(at, COLS - 1); // on the edit, where you look next
   arrangeDone(`Inserted ${count} empty bar${count === 1 ? '' : 's'} at bar ${bar}`);
 });
@@ -12307,7 +12316,13 @@ function scheduleParamAutomation(audioParam, points, baseValue, startAt, eighthS
   // than or equal to" its time — so cancelling at startAt would delete a ramp
   // that is still running, 0.3s before it finishes.
   audioParam.cancelScheduledValues(startAt + 1e-6);
-  audioParam.setValueAtTime(automationValueAt(points, fromCol, baseValue), startAt);
+  // Two points on one column are a step (Arrange writes them where a copied
+  // section meets the next). automationValueAt() answers with the side before
+  // it, which is right for the ramp *up to* a chunk's end but not for its start:
+  // a step on the boundary became a fade across the whole chunk. Start on the
+  // last point of the column instead.
+  const here = points.filter((p) => p.col === fromCol).pop();
+  audioParam.setValueAtTime(here ? here.value : automationValueAt(points, fromCol, baseValue), startAt);
   for (const p of points) {
     if (p.col <= fromCol || p.col >= toCol) continue;
     audioParam.linearRampToValueAtTime(p.value, startAt + (p.col - fromCol) * eighthSec);
@@ -13765,12 +13780,17 @@ function scheduleMetronomeForChunk(startAt, eighthSec, fromCol, toCol) {
   }
 }
 function playOnce(startAt, eighthSec, fromCol, toCol) {
+  // Live, a muted track is scheduled too and its channel gain (applyGains())
+  // keeps it quiet: skipping it here meant that unmuting it, or releasing
+  // another track's Solo, gave silence until the next chunk, up to 8 bars on.
+  // An export cannot be unmuted halfway, so it skips the work.
+  const skip = (id) => !chanGain[id] || (renderingWav && !audible(id));
   for (const id of PITCH_TRACKS) {
-    if (!audible(id) || !chanGain[id]) continue;
+    if (skip(id)) continue;
     scheduleTrackNotes(trackNotes(id), startAt, eighthSec, fromCol, toCol, state.waveform[id] || 'square', chanVoiceIn[id] || chanGain[id], getTrackVoice(id));
   }
   for (const id of RHYTHM_TRACK_IDS) {
-    if (!audible(id) || !chanGain[id]) continue;
+    if (skip(id)) continue;
     for (const h of trackNotes(id).filter(n => n.start >= fromCol && n.start < toCol)) {
       scheduleDrum(h.type, startAt + (h.start - fromCol + swingOffsetCols(h.start)) * eighthSec, chanVoiceIn[id] || chanGain[id], hitVel(h), hitPan(h), getTrackKitId(id));
     }
@@ -13804,7 +13824,8 @@ const SCHEDULE_LOOKAHEAD_BARS = 8;
 // just slack for the JS side to do that scheduling work before the
 // boundary arrives, not something the audio timing depends on.
 const SCHEDULE_AHEAD_SEC = 0.3;
-function startPlaybackFrom(col) {
+// `at` is the audio time `col` should sound at; Record passes its downbeat.
+function startPlaybackFrom(col, at = 0) {
   playing = true;
   prevPlayStartCtxTime = null;
   let firstChunk = true;
@@ -13838,7 +13859,7 @@ function startPlaybackFrom(col) {
       }
     }, delayMs);
   }
-  loop(col, ctx.currentTime + 0.05);
+  loop(col, Math.max(at, ctx.currentTime + 0.05));
   if (!rafId) animatePlayhead();
 }
 function animatePlayhead() {
@@ -14640,7 +14661,10 @@ function startRecording() {
     // Record pressed during playback: take back what is already queued, the
     // way a seek does, or the pass plays over a second copy of the song.
     if (playing) cancelScheduledVoices();
-    startPlaybackFrom(state.playhead);
+    // On the audio clock, exactly one bar after the first click. The timer only
+    // has to get here first: timing the start from when it fired put the
+    // downbeat some 40 ms early, and everything played to the clicks late.
+    startPlaybackFrom(state.playhead, at + bar * eighthSec);
   }, (bar * eighthSec) * 1000);
 }
 // Turns the pass that just ended into a clip of its own.

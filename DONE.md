@@ -19,6 +19,27 @@ Ordningen är den `TODO.md` hade, inte kronologisk.
 
 ---
 
+## Fyra uppspelningsfel ur en kodgranskning (2026-12-22)
+
+- [x] **Unmute under uppspelning var tyst till nästa chunk.** `playOnce()`
+  hoppade över mutade spår när chunken lades ut, så det fanns inget att släppa
+  fram: RMS 0 efter unmute mot 0,36 för ett spår som aldrig varit mutat.
+  Alternativet var att schemalägga om som `setTempo()`, men det klipper
+  klingande toner på alla spår. Nu läggs mutade spår ut live och kanalens gain
+  tystar dem. Priset är noder för spår som inte hörs; exporten hoppar
+  fortfarande över dem.
+- [x] **Ett automationssteg på en chunkgräns blev en fade.** Två punkter på
+  samma kolumn är ett steg, och `automationValueAt()` svarar med värdet *före*.
+  Rätt för rampen fram till chunkens slut, fel för nästa chunks start.
+  Exporten är en enda chunk och lät därför rätt.
+- [x] **576 kolumner är inte hela takter i 7/8 eller 5/4.** Låten klämdes till
+  576, och `shiftTime()` flyttar bara hela takter, så Length −/+ gjorde
+  ingenting. `maxCols()` rundar taket *uppåt* (581 i 7/8, 580 i 5/4); nedåt
+  hade lagt de sista noterna utanför låten.
+- [x] **Inspelningen började före inräkningens etta.** Klicken låg på
+  ljudklockan 100 ms fram, starten 50 ms efter att en `setTimeout` löst ut:
+  39–41 ms för tidigt i tre mätningar. Ettan räknas nu från första klicket.
+
 ## DESIGN.md i kapp med koden (2026-12-21)
 
 - [x] **DESIGN.md hade halkat efter.** Låtformatet beskrevs som `version: 2`

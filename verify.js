@@ -11705,6 +11705,106 @@ async function main() {
       if (all.length !== 2) throw new Error(`the hidden head should be kept, not dropped: ${JSON.stringify(clips)}`);
     });
 
+    step('Mute: a track unmuted during playback sounds at once, not from the next chunk', async () => {
+      await fresh();
+      const beats = [0, 1, 2, 3, 4, 5, 6, 7];
+      await loadSong('Unmute', songData({
+        tracks: { lead: beats.map((i) => note(i, 1, 440)), bass: [], rhythm: beats.map((i) => ({ start: i, type: 'kick' })) },
+        mute: { lead: true, rhythm: true },
+      }));
+      // Keep every context, so the channels' own analysers can be read: they
+      // are the only fftSize-256 ones except the master's.
+      await cdp.evaluate(`(() => {
+        window.__an = [];
+        const real = BaseAudioContext.prototype.createAnalyser;
+        BaseAudioContext.prototype.createAnalyser = function () { const a = real.call(this); window.__an.push(a); return a; };
+        window.__peak = async (ms) => {
+          const buf = new Float32Array(256), top = window.__an.map(() => 0), end = performance.now() + ms;
+          while (performance.now() < end) {
+            window.__an.forEach((a, i) => { if (a.fftSize !== 256) return; a.getFloatTimeDomainData(buf); for (const v of buf) top[i] = Math.max(top[i], Math.abs(v)); });
+            await new Promise((r) => setTimeout(r, 8));
+          }
+          return top.slice(0, 3); // lead, bass, rhythm: trackList order
+        };
+      })()`);
+      await cdp.evaluate(`document.getElementById('play').click()`);
+      await waitFor(`document.body.classList.contains('playing')`, 8000);
+      const muted = await cdp.evaluate(`window.__peak(500)`);
+      await cdp.evaluate(`document.querySelector('button[aria-label="Mute Lead"]').click()`);
+      await cdp.evaluate(`document.querySelector('button[aria-label="Mute Rhythm"]').click()`);
+      const open = await cdp.evaluate(`window.__peak(700)`);
+      await cdp.evaluate(`document.getElementById('stop').click()`);
+      if (muted.length !== 3 || muted.some((v) => v > 1e-3)) throw new Error(`muted tracks should be silent, channel peaks ${JSON.stringify(muted)}`);
+      if (!(open[0] > 0.02) || !(open[2] > 0.02)) throw new Error(`unmuted mid-song, Lead and Rhythm should sound at once, channel peaks ${JSON.stringify(open)}`);
+    });
+
+    step('Automation: a step on a chunk boundary jumps there instead of fading across the chunk', async () => {
+      await fresh();
+      // Playing from the step's own column starts a chunk on it, the same call
+      // the second chunk makes, without waiting out eight bars.
+      await loadSong('AutoStep', songData({
+        cols: 128, tracks: { lead: [note(64, 1, 440)], bass: [], rhythm: [] },
+        markers: [], automation: { lead: { pan: [{ col: 0, value: 0.75 }, { col: 64, value: 0.75 }, { col: 64, value: -0.5 }, { col: 128, value: -0.5 }] } },
+      }));
+      await cdp.evaluate(`(() => {
+        window.__pans = [];
+        const real = BaseAudioContext.prototype.createStereoPanner;
+        BaseAudioContext.prototype.createStereoPanner = function () { const p = real.call(this); window.__pans.push(p); return p; };
+        const cell = document.querySelectorAll('.ruler-cell')[64], r = cell.getBoundingClientRect();
+        const at = (type, t) => t.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 5, button: 0, clientX: r.left, clientY: r.top + 2 }));
+        at('pointerdown', cell); at('pointerup', window);
+        document.getElementById('play').click();
+      })()`);
+      await waitFor(`document.body.classList.contains('playing')`, 8000);
+      await new Promise((r) => setTimeout(r, 400));
+      const got = await cdp.evaluate(`({ n: window.__pans.length, pan: window.__pans[0].pan.value })`);
+      await cdp.evaluate(`document.getElementById('stop').click()`);
+      if (got.n !== 3 || Math.abs(got.pan + 0.5) > 0.01) throw new Error(`after the step the pan should be -0.5, got ${JSON.stringify(got)}`);
+    });
+
+    step('Length: a full-length song stays whole bars in every meter, and can still be resized', async () => {
+      const bars = () => cdp.evaluate(`document.getElementById('len-bars').textContent`);
+      const click = (id) => cdp.evaluate(`document.getElementById('${id}').click()`);
+      for (const [meter, full, less] of [['7/8', '83 bars', '82 bars'], ['5/4', '58 bars', '57 bars'], ['3/4', '96 bars', '95 bars']]) {
+        await fresh();
+        await loadSong('FullLength', songData({ cols: 576, tracks: { lead: [note(575, 1, 440)], bass: [], rhythm: [] } }));
+        await waitFor(`document.getElementById('len-bars').textContent === '72 bars'`);
+        await cdp.evaluate(`(() => { const s = document.getElementById('time-sig'); s.value = '${meter}'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        // Up, never down: the last eighth holds a note.
+        if (await bars() !== full) throw new Error(`72 bars of 4/4 in ${meter} should be ${full}, got ${await bars()}`);
+        await click('len-plus');
+        if (await bars() !== full) throw new Error(`${full} is the ceiling in ${meter}, got ${await bars()}`);
+        await click('len-minus');
+        if (await bars() !== less) throw new Error(`Length - in ${meter} should give ${less}, got ${await bars()}`);
+        await click('len-plus');
+        if (await bars() !== full) throw new Error(`Length + in ${meter} should go back to ${full}, got ${await bars()}`);
+      }
+      // A file saved while the length was stuck opens as whole bars, all of it.
+      await fresh();
+      await loadSong('SavedStuck', songData({ cols: 576, timeSig: { num: 7, den: 8 }, tracks: { lead: [note(575, 1, 440)], bass: [], rhythm: [] } }));
+      if (await bars() !== '83 bars') throw new Error(`576 eighths of 7/8 should open as 83 bars, got ${await bars()}`);
+    });
+
+    step('Recording: the song starts exactly one bar after the first count-in click', async () => {
+      await fresh();
+      await loadSong('CountIn', songData({ tempo: 240, tracks: { lead: [], bass: [], rhythm: [{ start: 0, type: 'kick' }] } }));
+      // Every oscillator start, with its frequency: 1800 Hz is the accented click.
+      await cdp.evaluate(`(() => {
+        window.__starts = [];
+        const real = OscillatorNode.prototype.start;
+        OscillatorNode.prototype.start = function (t) { window.__starts.push({ hz: this.frequency.value, type: this.type, t }); return real.call(this, t); };
+      })()`);
+      await cdp.evaluate(`document.getElementById('metronome-btn').click()`); // so the downbeat clicks too
+      await cdp.evaluate(`${trackRow('Lead')}.querySelector('button[aria-label^="Record-arm"]').click()`);
+      await cdp.evaluate(`document.getElementById('record-btn').click()`);
+      await waitFor(`document.body.classList.contains('playing')`, 8000);
+      const accents = await cdp.evaluate(`window.__starts.filter((s) => s.type === 'square' && s.hz === 1800).map((s) => s.t)`);
+      await cdp.evaluate(`document.getElementById('stop').click()`);
+      if (accents.length < 2) throw new Error(`expected the count-in's accent and the downbeat's, got ${JSON.stringify(accents)}`);
+      const gap = accents[1] - accents[0];
+      if (Math.abs(gap - 1) > 0.001) throw new Error(`one bar at 240 BPM is 1 s, the downbeat came ${gap.toFixed(4)} s after the count-in's first click`);
+    });
+
     for (const s of steps) await s();
     if (ONLY && !ran) errors.push(`--only ${JSON.stringify(ONLY)} matched no step, so nothing was checked`);
   } finally {
